@@ -267,6 +267,7 @@ header .clock{min-width:150px}
 #credit{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);font-size:12px;color:#6f86ad;z-index:5;pointer-events:none;letter-spacing:.3px}
 #credit b{color:#93c5fd;font-weight:600}
 .brand small{white-space:nowrap}
+.oscards{grid-template-columns:repeat(5,1fr)!important}
 </style>
 </head>
 <body>
@@ -286,6 +287,7 @@ header .clock{min-width:150px}
   </div>
   <button class="btn" onclick="openEnv()" id="envBtn">🌡️ ห้อง Server</button>
   <button class="btn" onclick="openAlert()" id="alertBtn">🔔 แจ้งเตือน</button>
+  <a class="btn" href="/cameras" style="text-decoration:none">📷 กล้อง</a>
   <a class="btn" href="/report" style="text-decoration:none">📊 รายงาน</a>
   <button class="btn primary" onclick="openGroup()">＋ เพิ่มกลุ่ม</button>
   <button class="btn" title="เปลี่ยน PIN / ออกจากระบบ" onclick="openPin()">🔒</button>
@@ -342,6 +344,31 @@ header .clock{min-width:150px}
     <div><label>IP Address / Hostname</label><input id="hIp" placeholder="เช่น 192.168.10.21"></div>
     <div><label>กลุ่ม</label><select id="hGroup"></select></div>
     <div><label>หมายเหตุ</label><input id="hNote" placeholder="เช่น ฐานข้อมูล HOSxP"></div>
+  </div>
+  <div class="sec" id="camSec" style="display:none"><label>📷 ตั้งค่ากล้อง (ใช้ดูภาพบนหน้า "กล้อง" เท่านั้น ไม่มีการบันทึกวิดีโอ)</label>
+    <div class="fg" style="grid-template-columns:1.3fr .6fr 1fr 1fr">
+      <div><label>ยี่ห้อ / วิธีดึงภาพ</label><select id="cBrand" onchange="camBrandUi()">
+        <option value="auto">อัตโนมัติ (ONVIF + ลองทุกแบบ)</option><option value="onvif">ONVIF</option>
+        <option value="uniview">Uniview / TKH Skilleye</option><option value="hikvision">Hikvision / HiLook</option>
+        <option value="dahua">Dahua / Imou</option><option value="axis">Axis</option><option value="custom">กำหนด URL เอง</option></select></div>
+      <div><label>HTTP Port</label><input id="cPort" type="number" value="80"></div>
+      <div><label>ชื่อผู้ใช้กล้อง</label><input id="cUser" autocomplete="off" placeholder="admin"></div>
+      <div><label>รหัสผ่านกล้อง</label><input id="cPass" type="password" autocomplete="new-password"></div>
+    </div>
+    <div id="cPathRow" style="display:none;margin-top:8px"><label>Path ภาพนิ่ง (JPEG)</label><input id="cPath" placeholder="/images/snapshot.jpg"></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="btn" onclick="camTest()">🔍 ทดสอบดึงภาพ</button><span class="hint" id="cTestMsg" style="margin:0"></span></div>
+    <img id="cPreview" style="display:none;max-width:100%;max-height:220px;border-radius:10px;margin-top:10px;border:1px solid var(--line)">
+    <div class="chan" style="margin-top:12px"><div class="chanh"><label class="chk big"><input type="checkbox" id="dOn"> <span>🚶 แจ้งเตือนเมื่อพบคนเดิน (ส่ง LINE พร้อมรูป)</span></label></div>
+      <div class="fg" style="grid-template-columns:1.5fr 1.4fr .9fr .9fr .9fr">
+        <div><label>ตำแหน่ง (แสดงในข้อความ)</label><input id="dLoc" placeholder="เช่น บันไดชั้น 2 ฝั่งทางหนีไฟ"></div>
+        <div><label>ตรวจจับ</label><select id="dKind"><option value="person">เฉพาะคน (Human / บุกรุกพื้นที่ / ข้ามเส้น)</option><option value="any">ทุกการเคลื่อนไหว (Motion)</option></select></div>
+        <div><label>ส่งซ้ำได้ทุก (นาที)</label><input id="dCool" type="number" min="0" max="1440"></div>
+        <div><label>เริ่มเวลา</label><input id="dStart" type="time"></div>
+        <div><label>ถึงเวลา</label><input id="dEnd" type="time"></div>
+      </div>
+      <div style="margin-top:8px"><label>ข้อความ ({location} = ตำแหน่ง, {camera} = ชื่อกล้อง, {time} = เวลา, {date} = วันที่)</label><input id="dMsg"></div>
+      <div class="hint">ใช้ระบบตรวจจับของกล้องเอง ผ่าน ONVIF Events: เปิด "Human detection / Intrusion / Cross line" ในหน้าเว็บของกล้อง และวาดพื้นที่หรือเส้นที่ต้องการตรวจไว้ที่กล้อง กล้องจะแจ้งเฉพาะคนที่เข้าในพื้นที่นั้น · เว้นเวลาว่าง = ตรวจตลอด 24 ชม.</div>
+    </div>
   </div>
   <div class="sec"><label>บริการ / พอร์ตที่ต้องการตรวจ (กดเพื่อเพิ่ม)</label>
     <div class="presets" id="presets"></div>
@@ -456,6 +483,14 @@ header .clock{min-width:150px}
     </div>
     <div class="hint" id="nHint"></div>
   </div>
+  <div class="chan"><div class="chanh"><label class="chk big" style="cursor:default"><span>📷 แจ้งเตือนจากกล้อง (พบคนเดิน)</span></label>
+    <button class="btn" onclick="testAlert('cam')">📨 ทดสอบส่ง</button></div>
+    <label class="chk"><input type="checkbox" id="cmNotify"> ส่งข้อความเข้า MOPH Notify (กลุ่ม LINE) ใช้คีย์ของ MOPH Notify ด้านบน</label>
+    <div class="fg" style="grid-template-columns:1fr;margin-top:6px"><div><label>ที่อยู่ HTTPS สาธารณะของเครื่องนี้ (ไม่บังคับ · ใส่เมื่อต้องการให้ LINE แสดงรูป)</label><input id="cmPub" placeholder="เช่น https://monitor.โรงพยาบาล.go.th"></div></div>
+    <div class="hint">LINE รับรูปได้เฉพาะจากลิงก์ HTTPS ที่เปิดได้จากอินเทอร์เน็ต ถ้าไม่มี จะส่งเป็นข้อความอย่างเดียว ส่วน Telegram ส่งรูปได้ทันทีไม่ต้องมีลิงก์</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTg"> ส่งรูปเข้า Telegram ด้วย</label>
+    <div class="fg"><div><label>Telegram Bot Token</label><input id="cmTok" type="password" autocomplete="new-password"></div><div><label>Chat ID (กลุ่มหรือคน)</label><input id="cmChat" placeholder="-100xxxxxxxxxx"></div></div>
+  </div>
   <div class="hint">Client ID / Secret / เลขบัตร เก็บไว้ในไฟล์ config.json บนเครื่องนี้เท่านั้น หน้าเว็บจะแสดงแบบปิดบังบางส่วน และจะไม่ถูกใส่ในรายงานหรือไฟล์ส่งออก</div>
   <div class="sec"><label>เงื่อนไขการแจ้ง</label>
     <div class="opts">
@@ -488,11 +523,12 @@ const ICONS = {
   vm:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="1.7"><rect x="3" y="3" width="13" height="10" rx="2"/><rect x="8" y="8" width="13" height="10" rx="2" fill="#1e1b4b"/><path d="M11 21h7M14.5 18v3"/></svg>`,
   docker:`<svg width="30" height="24" viewBox="0 0 30 24"><g fill="#38bdf8"><rect x="4" y="9" width="4" height="3.4" rx=".5"/><rect x="8.6" y="9" width="4" height="3.4" rx=".5"/><rect x="13.2" y="9" width="4" height="3.4" rx=".5"/><rect x="17.8" y="9" width="4" height="3.4" rx=".5"/><rect x="8.6" y="5" width="4" height="3.4" rx=".5"/><rect x="13.2" y="5" width="4" height="3.4" rx=".5"/><rect x="13.2" y="1" width="4" height="3.4" rx=".5"/></g><path d="M1.5 13.5h23c1.5-2 3.4-2.2 4.5-1.6-.6 1.5-1.8 2.2-3 2.3C24 20 19 22.5 12.5 22.5 6 22.5 2.5 19 1.5 13.5z" fill="#0ea5e9"/></svg>`,
   network:`<svg width="28" height="26" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.7"><rect x="2" y="8" width="20" height="8" rx="2"/><path d="M6 12h.01M9 12h.01M12 12h.01M15 12h.01"/><path d="M18 12h1" stroke-linecap="round"/></svg>`,
+  camera:`<svg width="30" height="26" viewBox="0 0 30 26" fill="none"><path d="M3 7.5 20 3.2l2.4 7.4L5.4 15z" fill="#1e293b" stroke="#f472b6" stroke-width="1.6" stroke-linejoin="round"/><circle cx="18.6" cy="7.6" r="1.6" fill="#f472b6"/><path d="M10 13.4l1.8 5.4M7 21.5h9.5" stroke="#f472b6" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   other:`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.7"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></svg>`
 };
 const SWITCH_ICON = `<svg width="46" height="34" viewBox="0 0 46 34"><rect x="1" y="6" width="44" height="22" rx="4" fill="#0e1a33" stroke="#3b82f6" stroke-width="1.5"/><g fill="#22c55e">${[0,1,2,3,4,5,6,7].map(i=>`<rect x="${6+i*4.5}" y="12" width="3" height="3" rx=".5"/>`).join('')}</g><g fill="#3b82f6">${[0,1,2,3,4,5,6,7].map(i=>`<rect x="${6+i*4.5}" y="18" width="3" height="3" rx=".5"/>`).join('')}</g><circle cx="41" cy="13.5" r="1.2" fill="#22d3ee"/></svg>`;
-const OS_OPTS = [["linux","Linux"],["windows","Windows"],["vm","VM"],["docker","Docker Host"]];
-const KIND_OPTS = [["vm","VM / Hypervisor"],["linux","Linux"],["windows","Windows"],["docker","Docker"],["network","Network"],["other","อื่นๆ"]];
+const OS_OPTS = [["linux","Linux"],["windows","Windows"],["vm","VM"],["docker","Docker Host"],["camera","กล้อง IP"]];
+const KIND_OPTS = [["vm","VM / Hypervisor"],["linux","Linux"],["windows","Windows"],["docker","Docker"],["network","Network"],["camera","กล้อง CCTV"],["other","อื่นๆ"]];
 const PRESET_CATS = [
   ["ฐานข้อมูล", [["PgSQL",5432],["MySQL",3306],["MariaDB",3306],["SQL Server",1433],["Oracle",1521],["MongoDB",27017],["Redis",6379],["Elasticsearch",9200],["InfluxDB",8086]]],
   ["Docker / VM", [["Docker API",2375],["Docker TLS",2376],["Portainer",9443],["Portainer HTTP",9000],["Kubernetes API",6443],["ESXi / vCenter",443],["ESXi Console",902],["Proxmox",8006],["Hyper-V WinRM",5985]]],
@@ -569,7 +605,7 @@ function render(){
     if (q && !gMatch && !hosts.length) return null;
     if (VIEW.problems && !hosts.length && !selfBad) return null;
     shown += hosts.length;
-    const collapsed = !!VIEW.collapsed[g.id] && !q && !VIEW.problems;
+    const collapsed = !!(VIEW.collapsed[g.id] ?? g.kind === "camera") && !q && !VIEW.problems;
     const rows = Math.max(3, Math.floor(availH / rowH));
     const cols = collapsed ? 1 : Math.min(maxCols, Math.max(1, Math.ceil(hosts.length / rows)));
     return {g, gs, gSelf, gst, cnt, hosts, collapsed, cols, filtered: q || VIEW.problems};
@@ -720,7 +756,7 @@ function isCompact(){
 }
 function saveView(){ localStorage.setItem("view", JSON.stringify(VIEW)); }
 function setView(k, v){ VIEW[k] = v; saveView(); render(); }
-function toggleGroup(id){ VIEW.collapsed[id] = !VIEW.collapsed[id]; saveView(); render(); }
+function toggleGroup(id){ const g = S.groups.find(x=>x.id===id); VIEW.collapsed[id] = !(VIEW.collapsed[id] ?? (g && g.kind === "camera")); saveView(); render(); }
 function collapseAll(on){ VIEW.collapsed = {}; if (on) S.groups.forEach(g=>VIEW.collapsed[g.id]=true); saveView(); render(); }
 $("q").addEventListener("input", e=>{ SEARCH = e.target.value; render(); });
 $("q").addEventListener("keydown", e=>{ if (e.key==="Escape"){ e.target.value=""; SEARCH=""; render(); e.target.blur(); } });
@@ -782,7 +818,14 @@ function openHost(hid, gid){
   $("hGroup").innerHTML = S.groups.map(x=>`<option value="${x.id}" ${x.id===g.id?"selected":""}>${esc(x.name)}</option>`).join("");
   svcDraft = h ? h.services.map(s=>({...s})) : [];
   $("hDel").style.display = h ? "" : "none";
-  renderOs(); renderSvc();
+  const cc = (h && h.cam) || {brand:"auto", port:80, path:"", user:"", pass_set:false, detect:{}};
+  const dd = Object.assign({enabled:false, kind:"person", cooldown_min:5, start:"", end:"", location:"", message:"🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}, cc.detect||{});
+  $("cBrand").value = cc.brand; $("cPort").value = cc.port; $("cPath").value = cc.path||""; $("cUser").value = cc.user||"";
+  $("cPass").value = ""; $("cPass").placeholder = cc.pass_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างถ้าไม่เปลี่ยน" : "";
+  $("dOn").checked = dd.enabled; $("dKind").value = dd.kind; $("dCool").value = dd.cooldown_min; $("dStart").value = dd.start; $("dEnd").value = dd.end;
+  $("dLoc").value = dd.location||""; $("dMsg").value = dd.message;
+  $("cPreview").style.display = "none"; $("cTestMsg").textContent = "";
+  renderOs(); renderSvc(); camBrandUi();
   let idx = 0;
   $("presets").innerHTML = PRESET_CATS.map(([cat, items])=>`<div class="pcat"><div class="pcl">${cat}</div><div class="pch">`+
       items.map(p=>`<span class="chip" onclick="addPreset(${idx++})">＋ ${p[0]} <span style="color:var(--dim)">${p[1]}</span></span>`).join("")+`</div></div>`).join("")
@@ -790,7 +833,29 @@ function openHost(hid, gid){
   $("hostModal").classList.add("show"); setTimeout(()=>$("hName").focus(), 50);
 }
 function renderOs(){
-  $("osCards").innerHTML = OS_OPTS.map(([k,l])=>`<div class="oscard ${k===selOs?"sel":""}" onclick="selOs='${k}';renderOs()">${ICONS[k]}${l}</div>`).join("");
+  $("osCards").innerHTML = OS_OPTS.map(([k,l])=>`<div class="oscard ${k===selOs?"sel":""}" onclick="pickOs('${k}')">${ICONS[k]}${l}</div>`).join("");
+  $("camSec").style.display = selOs === "camera" ? "" : "none";
+}
+function pickOs(k){
+  selOs = k;
+  if (k === "camera" && !editHostId && !svcDraft.length){ svcDraft = [{name:"HTTP", port:80, type:"custom"}, {name:"RTSP", port:554, type:"custom"}]; renderSvc(); }
+  renderOs();
+}
+function camBrandUi(){ $("cPathRow").style.display = $("cBrand").value === "custom" ? "" : "none"; }
+function camBody(){
+  const c = {brand:$("cBrand").value, port:+$("cPort").value||80, path:$("cPath").value.trim(), user:$("cUser").value.trim(),
+    detect:{enabled:$("dOn").checked, kind:$("dKind").value, cooldown_min:+$("dCool").value||0, start:$("dStart").value, end:$("dEnd").value,
+            location:$("dLoc").value.trim(), message:$("dMsg").value.trim()}};
+  if ($("cPass").value) c.pass = $("cPass").value;
+  return c;
+}
+async function camTest(){
+  $("cTestMsg").textContent = "กำลังดึงภาพจากกล้อง…"; $("cPreview").style.display = "none";
+  try{
+    const r = await api("POST","/api/cam/test",{hid:editHostId, ip:$("hIp").value.trim(), cam:camBody()});
+    $("cTestMsg").textContent = (r.ok ? "✅ " : "❌ ") + r.detail + (r.ok ? (r.events ? " · รองรับ ONVIF Events (ตรวจจับคนได้)" : " · ไม่พบ ONVIF Events (ตรวจจับคนจะใช้ไม่ได้)") : "");
+    if (r.img){ $("cPreview").src = "data:image/jpeg;base64," + r.img; $("cPreview").style.display = ""; }
+  }catch(e){ $("cTestMsg").textContent = ""; }
 }
 function renderSvc(){
   $("svcRows").innerHTML = svcDraft.map((s,i)=>`<div class="srow">
@@ -806,6 +871,7 @@ function addPreset(i){
 async function saveHost(){
   const body = {name:$("hName").value.trim(), ip:$("hIp").value.trim(), note:$("hNote").value.trim(), os:selOs,
     services: svcDraft.filter(s=>s.port).map(s=>({...s, port:+s.port})), group:$("hGroup").value};
+  if (selOs === "camera") body.cam = camBody();
   if (!body.name || !body.ip) return toast("กรุณาใส่ชื่อเครื่องและ IP");
   try{
     if (editHostId) await api("PUT", `/api/hosts/${editHostId}`, body);
@@ -860,6 +926,9 @@ async function openAlert(){
   $("nEnabled").checked = ALERT.notify_enabled; $("nKey").value = ""; $("nSecret").value = "";
   $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
   $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
+  const cm = ALERT.cam || {};
+  $("cmNotify").checked = cm.notify !== false; $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
+  $("cmChat").value = cm.tg_chat || ""; $("cmTok").value = ""; $("cmTok").placeholder = cm.tg_token ? `ตั้งค่าแล้ว (${cm.tg_token})` : "จาก @BotFather";
   $("nHint").textContent = `ส่งไปที่ ${ALERT.notify_url} · ข้อความจะเข้ากลุ่ม LINE ที่ผูกไว้กับหน่วยบริการใน CMS MOPH Notify (ไม่ต้องใส่เลขบัตร)`;
   $("aRed").checked = ALERT.on_red; $("aYellow").checked = ALERT.on_yellow; $("aRecov").checked = ALERT.on_recovery;
   $("aConfirm").value = ALERT.confirm_checks; $("aRepeat").value = ALERT.repeat_min;
@@ -887,6 +956,8 @@ async function saveAlert(silent){
   if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
   if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
   body.notify_enabled = $("nEnabled").checked;
+  body.cam = {notify:$("cmNotify").checked, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
+  if ($("cmTok").value.trim()) body.cam.tg_token = $("cmTok").value.trim();
   if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
   if ($("nSecret").value.trim()) body.notify_secret_key = $("nSecret").value.trim();
   try{
@@ -902,6 +973,7 @@ async function testAlert(channel){
   toast("กำลังส่งข้อความทดสอบ…");
   try{
     const r = await api("POST", "/api/alert/test", {channel});
+    if (channel === "cam") toast((r.ok ? "✅ " : "❌ ") + r.detail); else
     toast(r.ok ? (channel === "notify" ? "ส่งสำเร็จ ✅ ตรวจดูในกลุ่ม LINE" : "ส่งสำเร็จ ✅ ตรวจดูในแอปหมอพร้อม") : "ส่งไม่สำเร็จ: " + r.detail);
   }catch(e){}
   await loadAlert(); renderAlertLog(); openAlert();

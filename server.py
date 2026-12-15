@@ -677,6 +677,9 @@ def alert_public():
             "confirm_checks": a["confirm_checks"], "repeat_min": a["repeat_min"], "url": a["url"],
             "notify_enabled": a["notify_enabled"], "notify_client_key": mask_key(a["notify_client_key"]),
             "notify_secret_set": bool(a["notify_secret_key"]), "notify_url": a["notify_url"],
+            "cam": {"notify": camalert_cfg()["notify"], "public_base": camalert_cfg()["public_base"],
+                    "tg_enabled": camalert_cfg()["tg_enabled"], "tg_chat": camalert_cfg()["tg_chat"],
+                    "tg_token": mask_key(camalert_cfg()["tg_token"])},
             "log": alert_log[:20]}
 
 
@@ -698,6 +701,21 @@ def alert_update(d):
     for k in ("notify_client_key", "notify_secret_key"):
         if d.get(k):
             a[k] = str(d[k]).strip()[:200]
+    if isinstance(d.get("cam"), dict):
+        ca = dict(CAMALERT_DEFAULTS)
+        ca.update(a.get("cam") or {})
+        x = d["cam"]
+        for k in ("notify", "tg_enabled"):
+            if k in x:
+                ca[k] = bool(x[k])
+        if "public_base" in x:
+            u = str(x["public_base"] or "").strip()
+            ca["public_base"] = u[:200] if (u == "" or u.startswith("https://")) else ca["public_base"]
+        if "tg_chat" in x:
+            ca["tg_chat"] = str(x["tg_chat"] or "").strip()[:40]
+        if x.get("tg_token"):
+            ca["tg_token"] = str(x["tg_token"]).strip()[:120]
+        a["cam"] = ca
     if d.get("url"):
         u = str(d["url"]).strip()
         if u.startswith("https://"):
@@ -1064,6 +1082,462 @@ def ewl_update(d):
         ewl_cache.update(devices=[], error="")
         ewl_states.clear()
     config["ewelink"] = a
+
+
+# ------------------------------------------------------------- IP cameras ---
+# View only: nothing is recorded. A camera is a host with os "camera" and a "cam" block:
+#   {"brand","port","path","user","pass","detect":{...}}   (stored in the encrypted config only)
+# The browser never gets the camera password: pictures go through /api/cam/<id>/snap.jpg on this server.
+# People detection uses the camera's OWN analytics through ONVIF events (no extra Python packages):
+# turn on "Human / Person / Intrusion / Line crossing" (or Motion) detection in the camera's web page.
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+CAM_BRANDS = {
+    "auto": [],
+    "onvif": [],
+    "uniview": ["/images/snapshot.jpg", "/LAPI/V1.0/Channels/0/Media/Video/Streams/0/Snapshot"],
+    "hikvision": ["/ISAPI/Streaming/channels/101/picture", "/Streaming/channels/1/picture"],
+    "dahua": ["/cgi-bin/snapshot.cgi"],
+    "axis": ["/axis-cgi/jpg/image.cgi"],
+    "custom": [],
+}
+CAM_DETECT_DEFAULTS = {"enabled": False, "kind": "person", "cooldown_min": 5, "start": "", "end": "",
+                       "location": "", "message": "🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}
+CAMALERT_DEFAULTS = {"notify": True, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
+cam_cache = {}        # hid -> {"img": bytes, "t": time, "err": str}
+cam_onvif = {}        # hid -> {"media": url, "events": url, "snap": url, "profile": token, "t": time}
+cam_last_alert = {}   # hid -> time of last people alert (cooldown)
+cam_threads = {}      # hid -> {"stop": Event, "sig": str}
+cam_public = {}       # token -> (jpeg bytes, expires)  photos for LINE image messages, memory only
+cam_sem = threading.Semaphore(8)
+cam_events = []       # recent detections (no pictures kept)
+
+
+def cam_hosts():
+    out = []
+    for g in config.get("groups", []):
+        for h in g.get("hosts", []):
+            if h.get("os") == "camera":
+                out.append((g, h))
+    return out
+
+
+def cam_cfg(h):
+    c = {"brand": "auto", "port": 80, "path": "", "user": "", "pass": ""}
+    c.update(h.get("cam") or {})
+    d = dict(CAM_DETECT_DEFAULTS)
+    d.update(c.get("detect") or {})
+    c["detect"] = d
+    return c
+
+
+def camalert_cfg():
+    a = dict(CAMALERT_DEFAULTS)
+    a.update((config.get("alert") or {}).get("cam") or {})
+    return a
+
+
+def _opener(user, pw, url):
+    hs = []
+    if user:
+        mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+        u = urlparse(url)
+        mgr.add_password(None, f"{u.scheme}://{u.netloc}/", user, pw)
+        hs = [urllib.request.HTTPDigestAuthHandler(mgr), urllib.request.HTTPBasicAuthHandler(mgr)]
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), *hs)   # cameras are on the LAN: never via a proxy
+
+
+def _base(ip, port):
+    ip = ip.strip()
+    if ip.startswith("http"):
+        return ip.rstrip("/")
+    return f"http://{ip}" + ("" if int(port or 80) == 80 else f":{int(port)}")
+
+
+def http_get(url, user, pw, timeout=6):
+    try:
+        with _opener(user, pw, url).open(url, timeout=timeout) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read(8 * 1024 * 1024)
+    except urllib.error.HTTPError as e:
+        return e.code, "", b""
+    except Exception as e:
+        return 0, str(e), b""
+
+
+# ---- ONVIF (SOAP + WS-Security UsernameToken digest)
+NS = {"s": "http://www.w3.org/2003/05/soap-envelope", "tt": "http://www.onvif.org/ver10/schema",
+      "tds": "http://www.onvif.org/ver10/device/wsdl", "trt": "http://www.onvif.org/ver10/media/wsdl",
+      "tev": "http://www.onvif.org/ver10/events/wsdl", "wsnt": "http://docs.oasis-open.org/wsn/b-2",
+      "wsa": "http://www.w3.org/2005/08/addressing"}
+
+
+def _wsse(user, pw):
+    if not user:
+        return ""
+    nonce = secrets.token_bytes(16)
+    created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + pw.encode()).digest()).decode()
+    return ('<Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">'
+            f'<UsernameToken><Username>{xesc(user)}</Username>'
+            '<Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">'
+            f'{digest}</Password><Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">'
+            f'{base64.b64encode(nonce).decode()}</Nonce>'
+            f'<Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">{created}</Created>'
+            '</UsernameToken></Security>')
+
+
+def onvif_call(url, user, pw, body, extra_header="", timeout=8):
+    env = (f'<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="{NS["s"]}" xmlns:wsa="{NS["wsa"]}">'
+           f'<s:Header>{_wsse(user, pw)}{extra_header}</s:Header><s:Body>{body}</s:Body></s:Envelope>')
+    req = urllib.request.Request(url, data=env.encode(), method="POST",
+                                 headers={"Content-Type": "application/soap+xml; charset=utf-8"})
+    try:
+        with _opener(user, pw, url).open(req, timeout=timeout) as r:
+            return ET.fromstring(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return ET.fromstring(e.read())
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def _find(root, path):
+    el = root.find(path, NS) if root is not None else None
+    return el.text.strip() if el is not None and el.text else ""
+
+
+def onvif_discover(hid, ip, port, user, pw, force=False):
+    info = cam_onvif.get(hid)
+    if info and not force and time.time() - info["t"] < 3600:
+        return info
+    dev = _base(ip, port) + "/onvif/device_service"
+    caps = onvif_call(dev, user, pw, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl"><Category>All</Category></GetCapabilities>')
+    if caps is None:
+        return None
+    media = _find(caps, ".//tt:Media/tt:XAddr")
+    evts = _find(caps, ".//tt:Events/tt:XAddr")
+    info = {"media": media, "events": evts, "snap": "", "profile": "", "t": time.time()}
+    if media:
+        pr = onvif_call(media, user, pw, '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>')
+        prof = pr.find(".//trt:Profiles", NS) if pr is not None else None
+        if prof is not None:
+            info["profile"] = prof.get("token", "")
+            su = onvif_call(media, user, pw, '<GetSnapshotUri xmlns="http://www.onvif.org/ver10/media/wsdl">'
+                            f'<ProfileToken>{xesc(info["profile"])}</ProfileToken></GetSnapshotUri>')
+            info["snap"] = _find(su, ".//tt:Uri")
+    if not (media or evts):
+        return None
+    cam_onvif[hid] = info
+    return info
+
+
+def cam_snapshot_urls(hid, h):
+    c = cam_cfg(h)
+    base = _base(h.get("ip", ""), c["port"])
+    if c["brand"] == "custom":
+        p = c["path"] or "/"
+        return [p if p.startswith("http") else base + (p if p.startswith("/") else "/" + p)]
+    urls = []
+    if c.get("resolved"):
+        urls.append(c["resolved"])
+    if c["brand"] in ("auto", "onvif"):
+        info = onvif_discover(hid, h.get("ip", ""), c["port"], c["user"], c["pass"])
+        if info and info.get("snap"):
+            urls.append(info["snap"])
+    paths = CAM_BRANDS.get(c["brand"]) or ([] if c["brand"] == "onvif" else
+                                           sum((v for k, v in CAM_BRANDS.items() if v), []))
+    urls += [base + p for p in paths]
+    seen, out = set(), []
+    for u in urls:
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def cam_fetch(hid, h, max_age=2.0):
+    """Returns (jpeg bytes or None, error text). Cached so many screens do not overload the camera."""
+    now = time.time()
+    cc = cam_cache.get(hid)
+    if cc and cc.get("t"):
+        if cc.get("err") and now - cc["t"] < max(max_age, 5):      # failed a moment ago: do not hammer it
+            return None, cc["err"]
+        if not cc.get("err") and cc.get("img") is not None and now - cc["t"] < max_age:
+            return cc["img"], ""
+    c = cam_cfg(h)
+    err = "ไม่พบ URL ภาพนิ่งของกล้อง"
+    with cam_sem:
+        for url in cam_snapshot_urls(hid, h):
+            code, ctype, data = http_get(url, c["user"], c["pass"])
+            if code == 200 and data[:2] == b"\xff\xd8":
+                if c.get("resolved") != url:
+                    with lock:
+                        h.setdefault("cam", {})["resolved"] = url
+                        save_config()
+                cam_cache[hid] = dict(cam_cache.get(hid) or {}, img=data, t=time.time(), err="")
+                return data, ""
+            e2 = ("ชื่อผู้ใช้หรือรหัสผ่านกล้องไม่ถูกต้อง (401)" if code == 401 else
+                  f"กล้องตอบ {code}" if code else
+                  "เชื่อมต่อกล้องไม่ได้ (กล้องปิดอยู่ หรือ IP/Port ไม่ถูกต้อง)" if "refused" in ctype or "unreachable" in ctype.lower() else
+                  "กล้องไม่ตอบ (หมดเวลา)" if "timed out" in ctype else f"เชื่อมต่อกล้องไม่ได้: {ctype[:80]}")
+            if "401" not in err:
+                err = e2
+    cam_cache[hid] = dict(cc or {}, img=(cc or {}).get("img"), t=time.time(), err=err)
+    return None, err
+
+
+def cam_public_view(h):
+    """Camera settings for the browser: never the password."""
+    c = cam_cfg(h)
+    return {"brand": c["brand"], "port": c["port"], "path": c["path"], "user": c["user"],
+            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved"))}
+
+
+def cam_update(h, d):
+    if not isinstance(d, dict):
+        return
+    c = dict(h.get("cam") or {})
+    if d.get("brand") in CAM_BRANDS:
+        if c.get("brand") != d["brand"]:
+            c.pop("resolved", None)
+        c["brand"] = d["brand"]
+    for k, n in (("path", 300), ("user", 80)):
+        if k in d:
+            c[k] = str(d[k] or "").strip()[:n]
+    if d.get("pass"):
+        c["pass"] = str(d["pass"])[:120]
+    if "port" in d:
+        try:
+            c["port"] = max(1, min(65535, int(d["port"])))
+        except Exception:
+            pass
+    if isinstance(d.get("detect"), dict):
+        det = dict(CAM_DETECT_DEFAULTS)
+        det.update(c.get("detect") or {})
+        x = d["detect"]
+        if "enabled" in x:
+            det["enabled"] = bool(x["enabled"])
+        if x.get("kind") in ("person", "any"):
+            det["kind"] = x["kind"]
+        if "cooldown_min" in x:
+            try:
+                det["cooldown_min"] = max(0, min(1440, int(x["cooldown_min"])))
+            except Exception:
+                pass
+        for k in ("start", "end"):
+            if k in x:
+                v = str(x[k] or "").strip()
+                det[k] = v if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v) else ""
+        if "location" in x:
+            det["location"] = str(x["location"] or "").strip()[:100]
+        if "message" in x:
+            det["message"] = str(x["message"] or "")[:300] or CAM_DETECT_DEFAULTS["message"]
+        c["detect"] = det
+    h["cam"] = c
+    cam_cache.pop(h["id"], None)
+    cam_onvif.pop(h["id"], None)
+
+
+def public_groups():
+    """config groups for /api/state with camera passwords removed."""
+    out = []
+    for g in config["groups"]:
+        g2 = dict(g)
+        hosts = []
+        for h in g["hosts"]:
+            if h.get("cam"):
+                h = dict(h)
+                h["cam"] = cam_public_view(h)
+            hosts.append(h)
+        g2["hosts"] = hosts
+        out.append(g2)
+    return out
+
+
+# ---- people detection through the camera's ONVIF events
+PERSON_RE = re.compile(r"human|person|people|pedestrian|intrusion|linecross|line_cross|tripwire|fielddetector|"
+                       r"crossline|linedetector|regionentr|objectdetect|objectsinside|smartdetect", re.I)
+MOTION_RE = re.compile(r"motion", re.I)
+TRUE_VALUES = {"true", "1", "on", "active", "yes"}
+
+
+def _in_window(det):
+    if not (det["start"] and det["end"]):
+        return True
+    now = time.strftime("%H:%M")
+    s, e = det["start"], det["end"]
+    return s <= now < e if s <= e else (now >= s or now < e)     # e.g. 18:00-06:00 crosses midnight
+
+
+def parse_events(root, kind):
+    """Return list of topic strings that mean 'someone was detected' in a PullMessages response."""
+    hits = []
+    if root is None:
+        return hits
+    for msg in root.iter("{%s}NotificationMessage" % NS["wsnt"]):
+        topic_el = msg.find("wsnt:Topic", NS)
+        topic = (topic_el.text or "") if topic_el is not None else ""
+        items, data = {}, {}
+        for part in msg.iter():
+            tag = part.tag.split("}")[-1]
+            if tag in ("Source", "Data", "Key"):
+                for it in part.iter():
+                    if it.tag.endswith("SimpleItem") and it.get("Name"):
+                        items[it.get("Name")] = it.get("Value") or ""
+                        if tag == "Data":
+                            data[it.get("Name")] = it.get("Value") or ""
+        active = any(v.lower() in TRUE_VALUES for v in data.values()) if data else True
+        text = topic + " " + " ".join(data.keys())
+        if active and (PERSON_RE.search(text) or (kind == "any" and MOTION_RE.search(text))):
+            hits.append(topic or ",".join(items))
+    return hits
+
+
+def cam_on_detect(hid, topic):
+    g, h = find_host(hid)
+    if not h:
+        return
+    c = cam_cfg(h)
+    det = c["detect"]
+    now = time.time()
+    if not _in_window(det):
+        return
+    if now - cam_last_alert.get(hid, 0) < det["cooldown_min"] * 60:
+        return
+    cam_last_alert[hid] = now
+    msg = det["message"].replace("{camera}", h.get("name", "")).replace("{time}", time.strftime("%H:%M:%S")) \
+                        .replace("{date}", time.strftime("%d/%m/%Y")).replace("{group}", g.get("name", "")) \
+                        .replace("{location}", det.get("location") or h.get("note") or h.get("name", ""))
+    with lock:
+        cam_events.insert(0, {"t": now, "hid": hid, "name": h.get("name", ""), "topic": topic[-80:]})
+        del cam_events[100:]
+    add_event("yellow", f"📷 {h.get('name', '')}: ตรวจพบคน")
+    img, _ = cam_fetch(hid, h, max_age=0.5)
+    threading.Thread(target=cam_send_alert, args=(h.get("name", ""), msg, img), daemon=True).start()
+
+
+def cam_send_alert(name, msg, img):
+    a = alert_cfg()
+    ca = camalert_cfg()
+    if ca["notify"] and a["notify_client_key"]:
+        msgs = [{"type": "text", "text": msg}]
+        if img and ca["public_base"].startswith("https://"):
+            tok = secrets.token_urlsafe(24)
+            cam_public[tok] = (img, time.time() + 86400)
+            url = ca["public_base"].rstrip("/") + f"/pub/snap/{tok}.jpg"
+            msgs.append({"type": "image", "originalContentUrl": url, "previewImageUrl": url})
+        body = {"messages": msgs}
+        ok, detail = moph_post(a.get("notify_url") or NOTIFY_URL, a["notify_client_key"], a["notify_secret_key"],
+                               body, "MOPH Notify")
+        log_alert(ok, f"[กล้อง→Notify] {name}: {msg[:80]}", detail)
+    if ca["tg_enabled"] and ca["tg_token"] and ca["tg_chat"]:
+        ok, detail = telegram_send(ca["tg_token"], ca["tg_chat"], msg, img, ca.get("tg_base") or "https://api.telegram.org")
+        log_alert(ok, f"[กล้อง→Telegram] {name}: {msg[:80]}", detail)
+    for k in [k for k, (_, exp) in cam_public.items() if exp < time.time()]:
+        cam_public.pop(k, None)
+
+
+def telegram_send(token, chat, text, img=None, base="https://api.telegram.org"):
+    """Telegram Bot API: sendPhoto uploads the picture itself (no public URL needed)."""
+    try:
+        if img:
+            bnd = "----tm" + secrets.token_hex(8)
+            parts = []
+            for k, v in (("chat_id", chat), ("caption", text[:1000])):
+                parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+            parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="photo"; filename="snap.jpg"\r\n'
+                         'Content-Type: image/jpeg\r\n\r\n'.encode() + img + b"\r\n")
+            parts.append(f"--{bnd}--\r\n".encode())
+            req = urllib.request.Request(f"{base}/bot{token}/sendPhoto", data=b"".join(parts), method="POST",
+                                         headers={"Content-Type": f"multipart/form-data; boundary={bnd}"})
+        else:
+            req = urllib.request.Request(f"{base}/bot{token}/sendMessage", method="POST",
+                                         data=json.dumps({"chat_id": chat, "text": text}).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            res = json.loads(r.read() or b"{}")
+        return bool(res.get("ok")), "200 OK" if res.get("ok") else str(res.get("description", ""))[:120]
+    except urllib.error.HTTPError as e:
+        try:
+            return False, str(json.loads(e.read()).get("description", e.code))[:120]
+        except Exception:
+            return False, str(e.code)
+    except Exception as e:
+        return False, f"เชื่อมต่อ Telegram ไม่ได้: {e}"
+
+
+def cam_event_worker(hid, stop):
+    """Subscribe to the camera's ONVIF events (pull point) and wait for people detection."""
+    back = 10
+    while not stop.is_set():
+        g, h = find_host(hid)
+        if not h:
+            return
+        c = cam_cfg(h)
+        info = onvif_discover(hid, h.get("ip", ""), c["port"], c["user"], c["pass"], force=True)
+        if not info or not info.get("events"):
+            cam_cache.setdefault(hid, {})["evt_err"] = "กล้องไม่รองรับ ONVIF Events หรือรหัสไม่ถูกต้อง"
+            stop.wait(min(back, 300))
+            back *= 2
+            continue
+        r = onvif_call(info["events"], c["user"], c["pass"],
+                       '<CreatePullPointSubscription xmlns="http://www.onvif.org/ver10/events/wsdl">'
+                       '<InitialTerminationTime>PT10M</InitialTerminationTime></CreatePullPointSubscription>')
+        addr = _find(r, ".//tev:SubscriptionReference/wsa:Address") if r is not None else ""
+        if not addr:
+            cam_cache.setdefault(hid, {})["evt_err"] = "สมัครรับเหตุการณ์จากกล้องไม่สำเร็จ"
+            stop.wait(min(back, 300))
+            back *= 2
+            continue
+        cam_cache.setdefault(hid, {})["evt_err"] = ""
+        back = 10
+        hdr = f'<wsa:To s:mustUnderstand="1">{xesc(addr)}</wsa:To>'
+        renewed = time.time()
+        fails = 0
+        while not stop.is_set() and fails < 3:
+            c = cam_cfg(h)
+            res = onvif_call(addr, c["user"], c["pass"],
+                             '<PullMessages xmlns="http://www.onvif.org/ver10/events/wsdl">'
+                             '<Timeout>PT5S</Timeout><MessageLimit>20</MessageLimit></PullMessages>', hdr, timeout=15)
+            if res is None or res.find(".//tev:PullMessagesResponse", NS) is None:
+                fails += 1
+                stop.wait(2)
+                continue
+            fails = 0
+            if c["detect"]["enabled"]:
+                for topic in parse_events(res, c["detect"]["kind"]):
+                    cam_on_detect(hid, topic)
+                    break
+            if time.time() - renewed > 300:
+                onvif_call(addr, c["user"], c["pass"],
+                           '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT10M</TerminationTime></Renew>', hdr)
+                renewed = time.time()
+        if addr:
+            onvif_call(addr, c["user"], c["pass"], '<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>', hdr, timeout=3)
+
+
+def cam_detect_loop():
+    """Start / stop one event worker per camera that has detection turned on."""
+    while True:
+        want = {}
+        with lock:
+            for g, h in cam_hosts():
+                c = cam_cfg(h)
+                if c["detect"]["enabled"] and h.get("ip"):
+                    want[h["id"]] = f'{h.get("ip")}|{c["port"]}|{c["user"]}|{hashlib.sha256(c["pass"].encode()).hexdigest()}'
+        for hid, t in list(cam_threads.items()):
+            if want.get(hid) != t["sig"]:
+                t["stop"].set()
+                cam_threads.pop(hid)
+        for hid, sig in want.items():
+            if hid not in cam_threads:
+                ev = threading.Event()
+                cam_threads[hid] = {"stop": ev, "sig": sig}
+                threading.Thread(target=cam_event_worker, args=(hid, ev), daemon=True).start()
+        time.sleep(10)
 
 
 # ----------------------------------------------------------------- checks ---
@@ -1637,6 +2111,20 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         if path == "/login":
             return self.send_static("login.html")
+        m = re.fullmatch(r"/pub/snap/([A-Za-z0-9_-]{20,64})\.jpg", path)
+        if m and not LOCKED:
+            item = cam_public.get(m.group(1))
+            if not item or item[1] < time.time():
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(item[0])))
+            self.end_headers()
+            self.wfile.write(item[0])
+            return
         if LOCKED:
             if path == "/api/auth/status":
                 return self.send_json({"locked": True, "can_unlock": key_has_pin_wrap(), "pin_set": True,
@@ -1696,17 +2184,43 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/alert":
             with lock:
                 return self.send_json(alert_public())
+        m = re.fullmatch(r"/api/cam/([0-9a-f]{8})/snap\.jpg", path)
+        if m:
+            with lock:
+                g, h = find_host(m.group(1))
+            if not h or h.get("os") != "camera":
+                return self.send_json({"error": "not found"}, 404)
+            img, err = cam_fetch(h["id"], h)
+            if not img:
+                return self.send_json({"error": err}, 502)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(img)))
+            self.end_headers()
+            self.wfile.write(img)
+            return
+        if path == "/api/cam":
+            with lock:
+                cams = [{"id": h["id"], "name": h.get("name", ""), "ip": h.get("ip", ""), "group": g.get("name", ""),
+                         "gid": g["id"], "note": h.get("note", ""), "state": (status.get(h["id"]) or {}).get("state", "pending"),
+                         "detect": cam_cfg(h)["detect"]["enabled"],
+                         "err": (cam_cache.get(h["id"]) or {}).get("err", ""),
+                         "evt_err": (cam_cache.get(h["id"]) or {}).get("evt_err", "")} for g, h in cam_hosts()]
+                return self.send_json({"cams": cams, "events": cam_events[:30], "title": config["settings"].get("title", "")})
         if path == "/api/state":
             with lock:
                 s = dict(config["settings"])
                 return self.send_json({"settings": s,
-                                       "root": config["root"], "groups": config["groups"],
+                                       "root": config["root"], "groups": public_groups(),
                                        "status": status, "events": events[:60], "env": ewl_cards(),
                                        "now": time.time()})
         if path == "/":
             path = "/index.html"
         elif path == "/report":
             path = "/report.html"
+        elif path == "/cameras":
+            path = "/cameras.html"
         full = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
         if not full.startswith(STATIC_DIR) or not os.path.isfile(full):
             self.send_response(404)
@@ -1750,6 +2264,31 @@ class Handler(BaseHTTPRequestHandler):
             if res is None:
                 return self.send_json({"error": "not found"}, 404)
             save_config()
+        if isinstance(res, dict) and "_cam_test" in res:         # network work outside the lock
+            tmp = res["_cam_test"]
+            if not tmp["ip"]:
+                return self.send_json({"ok": False, "detail": "ใส่ IP กล้องก่อน"})
+            img, err = cam_fetch(tmp["id"], tmp, max_age=0)
+            cam_cache.pop(tmp["id"], None)
+            info = cam_onvif.pop(tmp["id"], None)
+            return self.send_json({"ok": bool(img), "detail": err or "ดึงภาพสำเร็จ",
+                                   "url": (tmp.get("cam") or {}).get("resolved", "").split("?")[0],
+                                   "onvif": bool(info), "events": bool(info and info.get("events")),
+                                   "img": base64.b64encode(img).decode() if img else ""})
+        if isinstance(res, dict) and res.get("_cam_alert_test"):
+            cams = cam_hosts()
+            img, name = None, "ทดสอบ"
+            for g, h in cams:
+                img, _ = cam_fetch(h["id"], h)
+                if img:
+                    name = h.get("name", "")
+                    break
+            ca = camalert_cfg()
+            a = alert_cfg()
+            if not ((ca["notify"] and a["notify_client_key"]) or (ca["tg_enabled"] and ca["tg_token"])):
+                return self.send_json({"ok": False, "detail": "ยังไม่ได้เปิดช่องทางส่ง (MOPH Notify หรือ Telegram)"})
+            cam_send_alert(name, f"📷 ทดสอบแจ้งเตือนจากกล้อง {name} เวลา {time.strftime('%H:%M:%S')}", img)
+            return self.send_json({"ok": True, "detail": "ส่งแล้ว ดูผลในประวัติการส่ง"})
         trigger.set()   # re-check right away
         return self.send_json(res)
 
@@ -1772,12 +2311,24 @@ class Handler(BaseHTTPRequestHandler):
         if p == ["env", "refresh"] and method == "POST":
             ewl_wake.set()
             return {"ok": True}
+        # /api/cam/test  {hid?, ip, cam:{...}} -> try to grab one picture with these settings
+        if p == ["cam", "test"] and method == "POST":
+            tmp = {"id": "test" + new_id(), "ip": str(d.get("ip") or "").strip(), "os": "camera", "cam": {}}
+            if d.get("hid"):
+                _, old = find_host(str(d["hid"]))
+                if old:
+                    tmp["cam"] = dict(old.get("cam") or {})
+                    tmp["cam"].pop("resolved", None)
+            cam_update(tmp, d.get("cam") or {})
+            return {"_cam_test": tmp}
         # /api/alert  (MOPH Alert settings) and /api/alert/test
         if p == ["alert"] and method == "PUT":
             errs = alert_update(d)
             out = alert_public()
             out["errors"] = errs
             return out
+        if p == ["alert", "test"] and method == "POST" and d.get("channel") == "cam":
+            return {"_cam_alert_test": True}
         if p == ["alert", "test"] and method == "POST":
             notify = d.get("channel") == "notify"
             name = "MOPH Notify" if notify else "MOPH Alert"
@@ -1830,7 +2381,11 @@ class Handler(BaseHTTPRequestHandler):
                  "os": str(d.get("os") or "linux")[:20],
                  "note": str(d.get("note") or "")[:120],
                  "services": clean_services(d.get("services"))}
+            if h["os"] == "camera":
+                cam_update(h, d.get("cam") or {})
             g["hosts"].append(h)
+            if h.get("cam"):
+                return dict(h, cam=cam_public_view(h))
             return h
         # /api/hosts/<hid>
         if len(p) == 2 and p[0] == "hosts":
@@ -1843,12 +2398,16 @@ class Handler(BaseHTTPRequestHandler):
                         h[k] = str(d[k] or "").strip()[:n]
                 if "services" in d:
                     h["services"] = clean_services(d["services"])
+                if h.get("os") == "camera" and "cam" in d:
+                    cam_update(h, d["cam"])
                 if d.get("group") and d["group"] != g["id"]:
                     ng = find_group(d["group"])
                     if ng:
                         g["hosts"].remove(h)
                         ng["hosts"].append(h)
                 status.pop(h["id"], None)
+                if h.get("cam"):
+                    return dict(h, cam=cam_public_view(h))
                 return h
             if method == "DELETE":
                 g["hosts"].remove(h)
@@ -1875,6 +2434,7 @@ def start_threads():
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=ewl_loop, daemon=True).start()
+    threading.Thread(target=cam_detect_loop, daemon=True).start()
 
 
 def serve_locked(a):
