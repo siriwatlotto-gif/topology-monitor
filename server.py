@@ -539,20 +539,30 @@ def notify_send(title, lines, a=None):
 def moph_post(url, ckey, skey, body, label):
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "client-key": ckey, "secret-key": skey})
+    http = 0
     try:
         with https_open(req, timeout=20) as r:
-            res = json.loads(r.read().decode("utf-8", "ignore") or "{}")
+            http = r.status
+            raw = r.read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
-        try:
-            res = json.loads(e.read().decode("utf-8", "ignore") or "{}")
-        except Exception:
-            res = {"message_code": e.code, "message": str(e.reason)}
+        http = e.code
+        raw = e.read().decode("utf-8", "ignore")
     except Exception as e:
         return False, f"เชื่อมต่อ {label} ไม่ได้: {getattr(e, 'reason', e)}"
-    code = res.get("message_code")
-    ok = code == 200
-    return ok, f"{code} {res.get('message', '')}".strip()
-
+    try:
+        res = json.loads(raw or "{}")
+        if not isinstance(res, dict):
+            res = {"message": str(res)}
+    except Exception:
+        res = {"message": raw[:120]}
+    code = res.get("message_code", res.get("status", res.get("code")))
+    msg = str(res.get("message") or res.get("msg") or "").strip()
+    # MOPH answers in more than one shape: {"message_code":200,"message":"Success"} or {"message":"Succesfully"} (sic)
+    ok = 200 <= http < 300 and (str(code) in ("200", "None", "") or code is None or code is True) \
+        and not re.search(r"error|unauthori|invalid|require|fail", msg, re.I)
+    if str(code) in ("200",) or re.search(r"succes", msg, re.I):
+        ok = ok or 200 <= http < 300
+    return ok, (f"{code} {msg}".strip() if code not in (None, "") else (msg or f"HTTP {http}"))
 
 # ------------------------------------------------------------ HTTPS out ---
 # Python checks HTTPS certificates itself. On some Windows PCs it fails with
@@ -1625,7 +1635,7 @@ def cam_send_alert(name, msg, img):
             pic = " (ไม่มีรูป: " + (tunnel["msg"] if ca["tunnel"] else "ยังไม่ได้เปิด Cloudflare Tunnel หรือใส่ที่อยู่ HTTPS") + ")"
         ok, detail = moph_post(a.get("notify_url") or NOTIFY_URL, a["notify_client_key"], a["notify_secret_key"],
                                {"messages": msgs}, "MOPH Notify")
-        log_alert(ok, f"[กล้อง→Notify] {name}: {msg[:80]}", detail)
+        log_alert(ok, f"[กล้อง→Notify{pic or ' ไม่มีรูป'}] {name}: {msg[:80]}", detail)
         out.append(("✅ LINE (MOPH Notify)" + pic) if ok else f"❌ MOPH Notify: {detail}")
     if ca["alert"] and a["client_key"]:
         ok, detail = moph_send("📷 " + name, [msg], a)
