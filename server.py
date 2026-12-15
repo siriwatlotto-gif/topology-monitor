@@ -323,32 +323,88 @@ def check_pin(pin):
     return hmac.compare_digest(a["pin"], pin_hash(pin, bytes.fromhex(a["salt"])))
 
 
-def new_session():
+# Two roles: admin = the main PIN (full control); viewer = a second PIN that can only look (default 123456).
+# Viewer sessions live in their own list, so admin sessions from older versions keep working unchanged.
+VIEWER_DEFAULT_PIN = "123456"
+
+
+def viewer_ensure():
+    """Give older configs a viewer PIN (123456) the first time this version runs. Returns True if added."""
+    a = auth_cfg()
+    if a.get("pin") and not a.get("vpin"):
+        salt = secrets.token_bytes(16)
+        a.update(vpin=pin_hash(VIEWER_DEFAULT_PIN, salt), vsalt=salt.hex(), vsessions={})
+        return True
+    return False
+
+
+def set_viewer_pin(pin):
+    a = auth_cfg()
+    salt = secrets.token_bytes(16)
+    a.update(vpin=pin_hash(pin, salt), vsalt=salt.hex(), vsessions={})
+
+
+def check_viewer_pin(pin):
+    a = auth_cfg()
+    if not (a.get("vpin") and re.fullmatch(r"\d{6}", pin or "")):
+        return False
+    return hmac.compare_digest(a["vpin"], pin_hash(pin, bytes.fromhex(a["vsalt"])))
+
+
+def _skey(role):
+    return "vsessions" if role == "viewer" else "sessions"
+
+
+def new_session(role="admin"):
     tok = secrets.token_urlsafe(32)
     a = auth_cfg()
     now = time.time()
-    a["sessions"] = {k: v for k, v in (a.get("sessions") or {}).items() if v > now}
-    a["sessions"][hashlib.sha256(tok.encode()).hexdigest()] = now + SESSION_DAYS * 86400
+    k = _skey(role)
+    a[k] = {x: v for x, v in (a.get(k) or {}).items() if v > now}
+    a[k][hashlib.sha256(tok.encode()).hexdigest()] = now + SESSION_DAYS * 86400
     return tok
 
 
-def session_ok(tok):
-    """Valid sessions slide forward: a wall screen that is used at least once a month stays signed in."""
+def session_role(tok):
+    """'admin', 'viewer' or None. Valid sessions slide forward: a wall screen used at least once a month stays signed in."""
     if not tok:
-        return False
-    sess = auth_cfg().get("sessions") or {}
+        return None
     h = hashlib.sha256(tok.encode()).hexdigest()
-    exp, now = sess.get(h), time.time()
-    if not (exp and exp > now):
-        return False
-    if exp - now < (SESSION_DAYS - 1) * 86400:     # renew at most about once a day
-        sess[h] = now + SESSION_DAYS * 86400
-        save_config()
-    return True
+    for role in ("admin", "viewer"):
+        sess = auth_cfg().get(_skey(role)) or {}
+        exp, now = sess.get(h), time.time()
+        if exp and exp > now:
+            if exp - now < (SESSION_DAYS - 1) * 86400:     # renew at most about once a day
+                sess[h] = now + SESSION_DAYS * 86400
+                save_config()
+            return role
+    return None
+
+
+def session_ok(tok):
+    return session_role(tok) is not None
 
 
 def drop_session(tok):
-    (auth_cfg().get("sessions") or {}).pop(hashlib.sha256((tok or "").encode()).hexdigest(), None)
+    h = hashlib.sha256((tok or "").encode()).hexdigest()
+    (auth_cfg().get("sessions") or {}).pop(h, None)
+    (auth_cfg().get("vsessions") or {}).pop(h, None)
+
+
+def login_alert(text):
+    """LINE message about a sign-in (MOPH Notify group, and MOPH Alert recipients if ticked). Runs in background."""
+    def run():
+        a = alert_cfg()
+        if not a.get("login_notify", True):
+            return
+        lines = [text, f"เวลา {fmt_ts(time.time())}", f"เครื่อง Monitor: {config['settings'].get('title', '') or 'Server Topology Monitor'}"]
+        if a["notify_client_key"] and a["notify_secret_key"]:
+            ok, d = notify_send("🔐 แจ้งเตือนการเข้าระบบ Monitor", lines, a)
+            log_alert(ok, "[เข้าระบบ→Notify] " + text, d)
+        if a.get("login_alert") and a["client_key"]:
+            ok, d = moph_send("🔐 แจ้งเตือนการเข้าระบบ Monitor", lines, a)
+            log_alert(ok, "[เข้าระบบ→Alert] " + text, d)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def too_many_fails(ip):
@@ -475,7 +531,7 @@ ALERT_DEFAULTS = {"enabled": False, "client_key": "", "secret_key": "", "recipie
                   "confirm_checks": 2, "repeat_min": 60, "url": MOPH_URL,
                   # MOPH Notify: posts into the hospital's LINE group via LINE OA หมอพร้อม (no ID numbers needed)
                   "notify_enabled": False, "notify_client_key": "", "notify_secret_key": "", "notify_url": NOTIFY_URL,
-                  "ssl_insecure": False}
+                  "ssl_insecure": False, "login_notify": True, "login_alert": False}
 alert_state = {}     # target id -> {"sent": state, "pend": state, "n": count, "last": time, "since": time}
 alert_log = []       # recent sends (never holds keys or ID numbers)
 
@@ -813,6 +869,7 @@ def alert_public():
             "confirm_checks": a["confirm_checks"], "repeat_min": a["repeat_min"], "url": a["url"],
             "notify_enabled": a["notify_enabled"], "notify_client_key": mask_key(a["notify_client_key"]),
             "notify_secret_set": bool(a["notify_secret_key"]), "notify_url": a["notify_url"], "ssl_insecure": a["ssl_insecure"],
+            "login_notify": a["login_notify"], "login_alert": a["login_alert"],
             "cam": {"notify": camalert_cfg()["notify"], "alert": camalert_cfg()["alert"], "public_base": camalert_cfg()["public_base"],
                     "tg_enabled": camalert_cfg()["tg_enabled"], "tg_chat": camalert_cfg()["tg_chat"],
                     "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"], "img_fmt": camalert_cfg()["img_fmt"],
@@ -822,7 +879,7 @@ def alert_public():
 
 def alert_update(d):
     a = alert_cfg()
-    for k in ("enabled", "on_yellow", "on_red", "on_recovery", "notify_enabled", "ssl_insecure"):
+    for k in ("enabled", "on_yellow", "on_red", "on_recovery", "notify_enabled", "ssl_insecure", "login_notify", "login_alert"):
         if k in d:
             a[k] = bool(d[k])
     for k, lo, hi in (("confirm_checks", 1, 20), ("repeat_min", 0, 1440)):
@@ -1434,8 +1491,7 @@ def cam_public_view(h):
     """Camera settings for the browser: never the password."""
     c = cam_cfg(h)
     return {"brand": c["brand"], "port": c["port"], "path": c["path"], "user": c["user"],
-            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved")),
-            "push": c.get("push", "")}
+            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved"))}
 
 
 def cam_update(h, d):
@@ -2354,8 +2410,11 @@ class Handler(BaseHTTPRequestHandler):
         return ""
 
     def authorized(self):
+        return self.role() is not None
+
+    def role(self):
         with lock:
-            return pin_is_set() and session_ok(self.token())
+            return session_role(self.token()) if pin_is_set() else None
 
     def is_local(self):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
@@ -2395,28 +2454,47 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "PIN ต้องเป็นตัวเลข 6 หลัก"}, 400)
                 set_pin(pin)
                 key_wrap_pin(pin)
+                if pin != VIEWER_DEFAULT_PIN:
+                    viewer_ensure()
                 cookie = self.set_cookie(new_session(), 10 * 365 * 86400)
                 save_config()
                 add_event("green", "ตั้ง PIN เข้าระบบแล้ว")
             elif action == "login":
                 if too_many_fails(ip):
                     return self.send_json({"error": "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}, 429)
-                if not check_pin(str(d.get("pin") or "")):
+                pin = str(d.get("pin") or "")
+                role = "admin" if check_pin(pin) else ("viewer" if check_viewer_pin(pin) else None)
+                if not role:
                     fail_log.setdefault(ip, []).append(time.time())
                     left = 5 - len(fail_log[ip])
+                    if left <= 0:
+                        login_alert(f"⚠️ มีการใส่ PIN ผิด 5 ครั้ง จาก IP {ip} (ล็อก 5 นาที)")
                     return self.send_json({"error": f"PIN ไม่ถูกต้อง (เหลือ {left} ครั้ง)" if left > 0 else "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}, 403)
                 fail_log.pop(ip, None)
-                if not key_has_pin_wrap():           # data.key from an older version: add the PIN copy now
-                    key_wrap_pin(str(d.get("pin")))
-                cookie = self.set_cookie(new_session(), 10 * 365 * 86400)
+                if role == "admin" and not key_has_pin_wrap():   # data.key from an older version: add the PIN copy now
+                    key_wrap_pin(pin)
+                cookie = self.set_cookie(new_session(role), 10 * 365 * 86400)
                 save_config()
+                add_event("green", f"เข้าระบบ: {'ผู้ดูแล (admin)' if role == 'admin' else 'ผู้ชม (ดูอย่างเดียว)'} จาก {ip}")
+                login_alert(f"{'👑 ผู้ดูแลระบบ (admin)' if role == 'admin' else '👁 ผู้ชม (ดูอย่างเดียว)'} เข้าสู่ระบบจาก IP {ip}")
             elif action == "logout":
                 drop_session(self.token())
                 cookie = self.set_cookie("", 0)
                 save_config()
+            elif action == "viewer":
+                if session_role(self.token()) != "admin":
+                    return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
+                new = str(d.get("pin") or "")
+                if not re.fullmatch(r"\d{6}", new):
+                    return self.send_json({"error": "PIN ผู้ชมต้องเป็นตัวเลข 6 หลัก"}, 400)
+                if check_pin(new):
+                    return self.send_json({"error": "PIN ผู้ชมต้องไม่ซ้ำกับ PIN ผู้ดูแล"}, 400)
+                set_viewer_pin(new)                 # signs out every viewer screen
+                cookie = self.set_cookie(self.token(), 10 * 365 * 86400)
+                save_config()
             elif action == "change":
-                if not session_ok(self.token()):
-                    return self.send_json({"error": "กรุณาเข้าสู่ระบบ"}, 401)
+                if session_role(self.token()) != "admin":
+                    return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
                 if too_many_fails(ip):
                     return self.send_json({"error": "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}, 429)
                 if not check_pin(str(d.get("old") or "")):
@@ -2425,6 +2503,8 @@ class Handler(BaseHTTPRequestHandler):
                 new = str(d.get("pin") or "")
                 if not re.fullmatch(r"\d{6}", new):
                     return self.send_json({"error": "PIN ใหม่ต้องเป็นตัวเลข 6 หลัก"}, 400)
+                if check_viewer_pin(new):
+                    return self.send_json({"error": "PIN ผู้ดูแลต้องไม่ซ้ำกับ PIN ผู้ชม"}, 400)
                 set_pin(new)                       # also signs out every other screen
                 key_wrap_pin(new)
                 cookie = self.set_cookie(new_session(), 10 * 365 * 86400)
@@ -2523,8 +2603,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/auth/status":
             with lock:
+                role = session_role(self.token()) if pin_is_set() else None
                 return self.send_json({"pin_set": pin_is_set(), "local": self.is_local(),
-                                       "logged_in": pin_is_set() and session_ok(self.token())})
+                                       "logged_in": bool(role), "role": role or "",
+                                       "viewer_default": bool(role == "admin" and check_viewer_pin(VIEWER_DEFAULT_PIN))})
         if not self.authorized():
             if path.startswith("/api/"):
                 return self.send_json({"error": "กรุณาเข้าสู่ระบบ"}, 401)
@@ -2533,6 +2615,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if self.role() != "admin" and (path in ("/api/alert", "/api/env", "/api/ewelink/callback")
+                                       or re.fullmatch(r"/api/cam/[0-9a-f]{8}/events", path)):
+            return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
         month = (parse_qs(u.query).get("month") or [""])[0]
         if path == "/api/report":
             return self.send_json(build_report(month))
@@ -2659,13 +2744,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "not found"}, 404)
         if len(parts) == 3 and parts[1] == "auth" and method == "POST":
             return self.auth_route(parts[2])
-        if not self.authorized():
+        role = self.role()
+        if not role:
             return self.send_json({"error": "กรุณาเข้าสู่ระบบ"}, 401)
+        if role != "admin":
+            return self.send_json({"error": "บัญชีผู้ชมดูได้อย่างเดียว แก้ไข / ตั้งค่า / สั่งงานไม่ได้"}, 403)
         try:
             data = self.body() if method != "DELETE" else {}
         except Exception:
             return self.send_json({"error": "bad json"}, 400)
-        if parts[1:] == ["tunnel", "download"] and method == "POST":
+        if parts[1:] == ["tunnel", "download"] and method == "POST":   # (admin only: checked above)
             ok, msg = cloudflared_download()
             return self.send_json({"ok": ok, "detail": msg})
         if parts[1:3] in (["env", "login"], ["env", "control"]) and method == "POST":
@@ -2834,6 +2922,9 @@ LOCKED = False
 
 def start_runtime():
     load_config()
+    if viewer_ensure():                     # older config: add the view-only PIN 123456, nothing else changes
+        save_config()
+        print("  เพิ่ม PIN ผู้ชม (ดูอย่างเดียว) = 123456  เปลี่ยนได้ที่ปุ่ม 🔒 บนหน้าเว็บ (ผู้ดูแล)")
     load_incidents()
     load_alert_state()
     save_alert_state()

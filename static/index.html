@@ -268,6 +268,11 @@ header .clock{min-width:150px}
 #credit b{color:#93c5fd;font-weight:600}
 .brand small{white-space:nowrap}
 .oscards{grid-template-columns:repeat(5,1fr)!important}
+/* view-only account: nothing that changes settings is shown (the server refuses it anyway) */
+body.viewer #alertBtn, body.viewer #envBtn, body.viewer header .btn.primary, body.viewer .ibtn, body.viewer .addhost,
+body.viewer .addgroup, body.viewer .acbtns, body.viewer .envadd, body.viewer .hacts, body.viewer .adminOnly{display:none!important}
+body:not(.viewer) .viewerOnly{display:none!important}
+.rolebadge{white-space:nowrap;padding:6px 10px;border-radius:10px;font-size:13px;background:#1e293b;border:1px solid #334155;color:#cbd5e1}
 </style>
 </head>
 <body>
@@ -290,6 +295,7 @@ header .clock{min-width:150px}
   <a class="btn" href="/cameras" style="text-decoration:none">📷 กล้อง</a>
   <a class="btn" href="/report" style="text-decoration:none">📊 รายงาน</a>
   <button class="btn primary" onclick="openGroup()">＋ เพิ่มกลุ่ม</button>
+  <span class="rolebadge viewerOnly" title="บัญชีผู้ชม: ดูได้อย่างเดียว">👁 ดูอย่างเดียว</span>
   <button class="btn" title="เปลี่ยน PIN / ออกจากระบบ" onclick="openPin()">🔒</button>
   <div class="clock"><div class="t" id="clock">--:--:--</div><div class="d" id="lastcheck">กำลังเชื่อมต่อ…</div></div>
 </header>
@@ -449,13 +455,18 @@ header .clock{min-width:150px}
 <!-- PIN -->
 <div class="backdrop" id="pinModal"><div class="modal" style="width:460px">
   <h2>🔒 PIN เข้าระบบ</h2>
-  <div class="fg" style="grid-template-columns:1fr">
+  <div class="hint viewerOnly">คุณเข้าระบบด้วย PIN ผู้ชม ดูได้อย่างเดียว ตั้งค่าหรือแก้ไขไม่ได้</div>
+  <div class="fg adminOnly" style="grid-template-columns:1fr">
     <div><label>PIN เดิม</label><input id="pOld" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
     <div><label>PIN ใหม่ (ตัวเลข 6 หลัก)</label><input id="pNew" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
     <div><label>ยืนยัน PIN ใหม่</label><input id="pNew2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
   </div>
-  <div class="hint">เปลี่ยน PIN แล้ว ทุกจอที่เปิดค้างไว้จะต้องใส่ PIN ใหม่</div>
-  <div class="mfoot"><button class="btn" onclick="logout()">ออกจากระบบ</button><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="changePin()">เปลี่ยน PIN</button></div>
+  <div class="hint adminOnly">PIN นี้คือ PIN ผู้ดูแล (admin) ทำได้ทุกอย่าง · เปลี่ยนแล้วทุกจอที่ใช้ PIN ผู้ดูแลต้องใส่ PIN ใหม่</div>
+  <div class="mfoot adminOnly" style="margin-top:6px"><span class="sp"></span><button class="btn primary" onclick="changePin()">เปลี่ยน PIN ผู้ดูแล</button></div>
+  <div class="sec adminOnly" style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px"><label>👁 PIN ผู้ชม (ดูได้อย่างเดียว ตั้งค่า / แก้ไข / สั่งแอร์ / ทดสอบส่ง ไม่ได้)</label>
+    <div class="hint" id="vDefault" style="color:#fbbf24;display:none">ตอนนี้ PIN ผู้ชมยังเป็นค่าเริ่มต้น 123456 ควรเปลี่ยน</div>
+    <div class="fg" style="grid-template-columns:1fr auto"><input id="pView" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN ผู้ชมใหม่ 6 หลัก"><button class="btn" onclick="setViewerPin()">ตั้ง PIN ผู้ชม</button></div></div>
+  <div class="mfoot"><button class="btn" onclick="logout()">ออกจากระบบ</button><span class="sp"></span><button class="btn" onclick="closeModals()">ปิด</button></div>
 </div></div>
 
 <!-- MOPH Alert settings -->
@@ -498,6 +509,9 @@ header .clock{min-width:150px}
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTg"> ส่งรูปเข้า Telegram ด้วย</label>
     <div class="fg"><div><label>Telegram Bot Token</label><input id="cmTok" type="password" autocomplete="new-password"></div><div><label>Chat ID (กลุ่มหรือคน)</label><input id="cmChat" placeholder="-100xxxxxxxxxx"></div></div>
   </div>
+  <div class="chan"><div class="chanh"><label class="chk big" style="cursor:default"><span>🔐 แจ้งเตือนการเข้าระบบ</span></label></div>
+    <label class="chk"><input type="checkbox" id="lgNotify"> แจ้งเข้ากลุ่ม LINE (MOPH Notify) ทุกครั้งที่มีคนเข้าระบบ บอกว่าเป็นผู้ดูแล หรือผู้ชม เวลา และ IP · รวมถึงเมื่อใส่ PIN ผิด 5 ครั้ง</label>
+    <label class="chk"><input type="checkbox" id="lgAlert"> ส่งเข้า หมอพร้อม (MOPH Alert) ถึงผู้รับตามเลขบัตรด้านบนด้วย</label></div>
   <div class="chan"><label class="chk"><input type="checkbox" id="sslIns"> ไม่ตรวจใบรับรอง HTTPS ตอนส่งแจ้งเตือน (ใช้เมื่อขึ้น CERTIFICATE_VERIFY_FAILED และวิธีอื่นไม่ได้ผล)</label>
     <div class="hint" style="color:#fbbf24">⚠ ปกติไม่ต้องติ๊ก โปรแกรมจะขอใบรับรองจาก Windows ให้เองก่อน การติ๊กทำให้ไม่รู้ว่าปลายทางเป็นของจริงหรือไม่ ใช้เฉพาะในเครือข่าย รพ. ที่ไฟร์วอลล์ดักตรวจ HTTPS</div></div>
   <div class="hint">Client ID / Secret / เลขบัตร เก็บไว้ในไฟล์ config.json บนเครื่องนี้เท่านั้น หน้าเว็บจะแสดงแบบปิดบังบางส่วน และจะไม่ถูกใส่ในรายงานหรือไฟล์ส่งออก</div>
@@ -815,7 +829,7 @@ function drawLinks(){
 window.addEventListener("resize", ()=>{ if (S) render(); });
 
 /* ---------- host modal ---------- */
-function openHost(hid, gid){
+function openHost(hid, gid){ if (VIEWER()) return viewOnly();
   editHostId = hid;
   let h = null, g = null;
   if (hid) S.groups.forEach(x=>x.hosts.forEach(y=>{ if(y.id===hid){h=y;g=x;} }));
@@ -926,7 +940,7 @@ async function deleteHost(){
   try{ await api("DELETE", `/api/hosts/${editHostId}`); closeModals(); refresh(); }catch(e){}
 }
 /* ---------- group modal ---------- */
-function openGroup(gid){
+function openGroup(gid){ if (VIEWER()) return viewOnly();
   editGroupId = gid || null;
   const g = gid ? S.groups.find(x=>x.id===gid) : null;
   $("gmTitle").textContent = g ? "แก้ไขกลุ่ม" : "เพิ่มกลุ่ม";
@@ -952,7 +966,7 @@ async function deleteGroup(){
   try{ await api("DELETE", `/api/groups/${editGroupId}`); closeModals(); refresh(); }catch(e){}
 }
 /* ---------- root ---------- */
-function openRoot(){ $("rName").value = S.root.name||""; $("rIp").value = S.root.ip||""; $("rootModal").classList.add("show"); }
+function openRoot(){ if (VIEWER()) return viewOnly(); $("rName").value = S.root.name||""; $("rIp").value = S.root.ip||""; $("rootModal").classList.add("show"); }
 async function saveRoot(){ try{ await api("PUT","/api/root",{name:$("rName").value, ip:$("rIp").value}); closeModals(); refresh(); }catch(e){} }
 
 /* ---------- MOPH Alert settings ---------- */
@@ -969,13 +983,13 @@ async function tunDownload(){
 }
 async function loadAlert(){ ALERT = await (await fetch("/api/alert", {cache:"no-store"})).json(); $("alertBtn").classList.toggle("on", !!(ALERT.enabled || ALERT.notify_enabled)); return ALERT; }
 function validCid(c){ if(!/^\d{13}$/.test(c)) return false; let t=0; for(let i=0;i<12;i++) t+= +c[i]*(13-i); return (11 - t%11)%10 === +c[12]; }
-async function openAlert(){
+async function openAlert(){ if (VIEWER()) return viewOnly();
   await loadAlert(); alertAdd = []; alertRemove = [];
   $("aEnabled").checked = ALERT.enabled; $("aKey").value = ""; $("aSecret").value = "";
   $("aKey").placeholder = ALERT.client_key ? `ตั้งค่าแล้ว (${ALERT.client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง Client ID จาก CMS MOPH ALERTING";
   $("aSecret").placeholder = ALERT.secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง Secret";
   $("aKeyHint").textContent = `ส่งไปที่ ${ALERT.url}`;
-  $("nEnabled").checked = ALERT.notify_enabled; $("sslIns").checked = !!ALERT.ssl_insecure; $("nKey").value = ""; $("nSecret").value = "";
+  $("nEnabled").checked = ALERT.notify_enabled; $("sslIns").checked = !!ALERT.ssl_insecure; $("lgNotify").checked = ALERT.login_notify !== false; $("lgAlert").checked = !!ALERT.login_alert; $("nKey").value = ""; $("nSecret").value = "";
   $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
   $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
   const cm = ALERT.cam || {};
@@ -1007,7 +1021,7 @@ async function saveAlert(silent){
     confirm_checks:+$("aConfirm").value||2, repeat_min:+$("aRepeat").value||0, add:alertAdd, remove:alertRemove};
   if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
   if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
-  body.notify_enabled = $("nEnabled").checked; body.ssl_insecure = $("sslIns").checked;
+  body.notify_enabled = $("nEnabled").checked; body.ssl_insecure = $("sslIns").checked; body.login_notify = $("lgNotify").checked; body.login_alert = $("lgAlert").checked;
   body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, img_fmt:$("cmFmt").value, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
   if ($("cmTok").value.trim()) body.cam.tg_token = $("cmTok").value.trim();
   if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
@@ -1061,14 +1075,14 @@ function renderEnv(){
   $("envL").innerHTML = L.join(""); $("envR").innerHTML = R.join("");
   $("envBtn").classList.toggle("on", !!env.connected);
 }
-async function envSwitch(id, on, outlet){
+async function envSwitch(id, on, outlet){ if (VIEWER()) return viewOnly();
   const d = (S.env.devices||[]).find(x=>x.id===id); if (!d) return;
   if (!confirm(`ยืนยันสั่ง${on?"เปิด":"ปิด"} "${d.label}" ?`)) return;
   toast("กำลังส่งคำสั่ง…");
   try{ const r = await api("POST","/api/env/control",{id, on, outlet}); toast(r.ok ? `สั่ง${on?"เปิด":"ปิด"}สำเร็จ ✅` : "ไม่สำเร็จ: "+r.detail); refresh(); }catch(e){}
 }
 async function loadEnv(){ ENV = await (await fetch("/api/env",{cache:"no-store"})).json(); return ENV; }
-async function openEnv(){
+async function openEnv(){ if (VIEWER()) return viewOnly();
   await loadEnv();
   $("eEnabled").checked = ENV.enabled; $("eAppId").value = ""; $("eSecret").value = ""; $("eRegion").value = ENV.region || "as";
   $("eAppId").placeholder = ENV.app_id ? `ตั้งค่าแล้ว (${ENV.app_id}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "App ID จาก dev.ewelink.cc";
@@ -1121,7 +1135,16 @@ async function envRefresh(){ try{ await saveEnv(true); await api("POST","/api/en
 
 
 /* ---------- PIN ---------- */
-function openPin(){ ["pOld","pNew","pNew2"].forEach(i=>$(i).value=""); $("pinModal").classList.add("show"); }
+function openPin(){ ["pOld","pNew","pNew2","pView"].forEach(i=>$(i).value=""); $("vDefault").style.display = AUTH.viewer_default ? "" : "none"; $("pinModal").classList.add("show"); }
+async function setViewerPin(){
+  const n = $("pView").value;
+  if (!/^\d{6}$/.test(n)) return toast("PIN ผู้ชมต้องเป็นตัวเลข 6 หลัก");
+  try{ await api("POST","/api/auth/viewer",{pin:n}); AUTH.viewer_default = false; toast("ตั้ง PIN ผู้ชมแล้ว ✅ จอที่ใช้ PIN ผู้ชมเดิมต้องเข้าใหม่"); closeModals(); }catch(e){}
+}
+let AUTH = {role:"admin"};
+const VIEWER = ()=>AUTH.role === "viewer";
+function viewOnly(){ toast("บัญชีผู้ชมดูได้อย่างเดียว"); }
+fetch("/api/auth/status",{cache:"no-store"}).then(r=>r.json()).then(a=>{ AUTH = a; document.body.classList.toggle("viewer", a.role === "viewer"); });
 async function changePin(){
   const n = $("pNew").value;
   if (!/^\d{6}$/.test(n)) return toast("PIN ใหม่ต้องเป็นตัวเลข 6 หลัก");
