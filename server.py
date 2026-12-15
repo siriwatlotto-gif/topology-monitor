@@ -1502,7 +1502,8 @@ def cam_public_view(h):
     """Camera settings for the browser: never the password."""
     c = cam_cfg(h)
     return {"brand": c["brand"], "port": c["port"], "path": c["path"], "user": c["user"],
-            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved"))}
+            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved")),
+            "hide_viewer": bool(c.get("hide_viewer"))}
 
 
 def cam_update(h, d):
@@ -1518,6 +1519,8 @@ def cam_update(h, d):
             c[k] = str(d[k] or "").strip()[:n]
     if d.get("pass"):
         c["pass"] = str(d["pass"])[:120]
+    if "hide_viewer" in d:
+        c["hide_viewer"] = bool(d["hide_viewer"])
     if "port" in d:
         try:
             c["port"] = max(1, min(65535, int(d["port"])))
@@ -1552,18 +1555,31 @@ def cam_update(h, d):
     cam_onvif.pop(h["id"], None)
 
 
-def public_groups():
-    """config groups for /api/state with camera passwords removed."""
+def hidden_cams():
+    """ids of cameras ticked "ซ่อนจากผู้ชม" (viewers never get anything about them)."""
+    return {h["id"] for g, h in cam_hosts() if (h.get("cam") or {}).get("hide_viewer")}
+
+
+def hidden_names():
+    return [h.get("name", "") for g, h in cam_hosts() if (h.get("cam") or {}).get("hide_viewer") and h.get("name")]
+
+
+def public_groups(hide=()):
+    """config groups for /api/state with camera passwords removed (and hidden cameras left out for viewers)."""
     out = []
     for g in config["groups"]:
         g2 = dict(g)
         hosts = []
         for h in g["hosts"]:
+            if h["id"] in hide:
+                continue
             if h.get("cam"):
                 h = dict(h)
                 h["cam"] = cam_public_view(h)
             hosts.append(h)
         g2["hosts"] = hosts
+        if hide and g["hosts"] and not hosts and not g.get("ip"):
+            continue                    # a camera group whose cameras are all hidden: viewers don't see it at all
         out.append(g2)
     return out
 
@@ -1721,7 +1737,7 @@ def snaps_cleanup():
         shutil.rmtree(os.path.join(SNAP_DIR, n), ignore_errors=True)
 
 
-def snaps_list(day):
+def snaps_list(day, hide=()):
     """Days that have pictures, and the detections of one day grouped by time + camera."""
     days = sorted((n for n in os.listdir(SNAP_DIR) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", n)), reverse=True) \
         if os.path.isdir(SNAP_DIR) else []
@@ -1732,7 +1748,7 @@ def snaps_list(day):
     if day:
         for f in sorted(os.listdir(os.path.join(SNAP_DIR, day))):
             m = SNAP_FILE_RE.fullmatch(f)
-            if not m:
+            if not m or m.group(2).replace("test", "") in hide:
                 continue
             total += os.path.getsize(os.path.join(SNAP_DIR, day, f))
             k = (m.group(1), m.group(2))
@@ -2271,7 +2287,7 @@ def targets_now():
     return out
 
 
-def build_report(month):
+def build_report(month, hide=()):
     y, m, ms, me = month_bounds(month)
     now = time.time()
     p_start = max(ms, monitor_since or ms)
@@ -2283,6 +2299,10 @@ def build_report(month):
     with lock:
         tg = targets_now()
         incs = [dict(i) for i in incidents]
+    if hide:
+        hid_of = lambda k: (k.split(":") + ["", ""])[1]
+        tg = {k: v for k, v in tg.items() if hid_of(k) not in hide}
+        incs = [i for i in incs if hid_of(i.get("key", "")) not in hide]
     for k, t in tg.items():
         summ[k] = dict(t, key=k, count=0, down=0.0, longest=0.0, ongoing=False)
     for inc in incs:
@@ -2602,6 +2622,23 @@ class Handler(BaseHTTPRequestHandler):
                 set_viewer_pin(new)                 # signs out every viewer screen
                 cookie = self.set_cookie(self.token(), 10 * 365 * 86400)
                 save_config()
+            elif action == "viewer_change":
+                if session_role(self.token()) != "viewer":
+                    return self.send_json({"error": "กรุณาเข้าสู่ระบบ"}, 401)
+                if too_many_fails(ip):
+                    return self.send_json({"error": "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}, 429)
+                if not check_viewer_pin(str(d.get("old") or "")):
+                    fail_log.setdefault(ip, []).append(time.time())
+                    return self.send_json({"error": "PIN เดิมไม่ถูกต้อง"}, 403)
+                new = str(d.get("pin") or "")
+                if not re.fullmatch(r"\d{6}", new):
+                    return self.send_json({"error": "PIN ใหม่ต้องเป็นตัวเลข 6 หลัก"}, 400)
+                if check_pin(new):
+                    return self.send_json({"error": "ใช้ PIN นี้ไม่ได้ กรุณาเลือกตัวเลขอื่น"}, 400)
+                set_viewer_pin(new)                 # other viewer screens must sign in again
+                cookie = self.set_cookie(new_session("viewer"), 10 * 365 * 86400)
+                save_config()
+                login_alert(f"👁 ผู้ชมเปลี่ยน PIN ผู้ชม จาก IP {ip}")
             elif action == "change":
                 if session_role(self.token()) != "admin":
                     return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
@@ -2729,10 +2766,14 @@ class Handler(BaseHTTPRequestHandler):
                                        or re.fullmatch(r"/api/cam/[0-9a-f]{8}/events", path)):
             return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
         month = (parse_qs(u.query).get("month") or [""])[0]
+        is_admin = self.role() == "admin"
+        with lock:
+            hide = hidden_cams() if not is_admin else set()
+            hide_nm = hidden_names() if hide else []
         if path == "/api/report":
-            return self.send_json(build_report(month))
+            return self.send_json(build_report(month, hide))
         if path in ("/api/report.csv", "/api/report.xlsx"):
-            rep = build_report(month)
+            rep = build_report(month, hide)
             if path.endswith(".csv"):
                 data, ctype = report_csv(rep), "text/csv; charset=utf-8"
             else:
@@ -2768,7 +2809,7 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             with lock:
                 g, h = find_host(m.group(1))
-            if not h or h.get("os") != "camera":
+            if not h or h.get("os") != "camera" or h["id"] in hide:
                 return self.send_json({"error": "not found"}, 404)
             img, err = cam_fetch(h["id"], h)
             if not img:
@@ -2805,14 +2846,15 @@ class Handler(BaseHTTPRequestHandler):
                          "detect": cam_cfg(h)["detect"]["enabled"],
                          "err": (cam_cache.get(h["id"]) or {}).get("err", ""),
                          "evt_err": (cam_cache.get(h["id"]) or {}).get("evt_err", ""),
-                         "last": cam_lastdet.get(h["id"])} for g, h in cam_hosts()]
-                return self.send_json({"cams": cams, "events": cam_events[:30], "channels": cam_channels_text(),
+                         "last": cam_lastdet.get(h["id"])} for g, h in cam_hosts() if h["id"] not in hide]
+                evs = [e for e in cam_events if e.get("hid") not in hide][:30]
+                return self.send_json({"cams": cams, "events": evs, "channels": cam_channels_text(),
                                        "title": config["settings"].get("title", "")})
         if path == "/api/snaps":
             with lock:
-                return self.send_json(snaps_list((parse_qs(u.query).get("day") or [""])[0]))
+                return self.send_json(snaps_list((parse_qs(u.query).get("day") or [""])[0], hide))
         m = re.fullmatch(r"/api/snaps/file/(\d{4}-\d{2}-\d{2})/([0-9A-Za-z_]+\.jpg)", path)
-        if m and SNAP_FILE_RE.fullmatch(m.group(2)):
+        if m and SNAP_FILE_RE.fullmatch(m.group(2)) and SNAP_FILE_RE.fullmatch(m.group(2)).group(2).replace("test", "") not in hide:
             full = os.path.join(SNAP_DIR, m.group(1), m.group(2))
             if not os.path.isfile(full):
                 return self.send_json({"error": "ไม่พบภาพ (อาจถูกลบตามกำหนดเก็บแล้ว)"}, 404)
@@ -2831,8 +2873,10 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 s = dict(config["settings"])
                 return self.send_json({"settings": s,
-                                       "root": config["root"], "groups": public_groups(),
-                                       "status": status, "events": events[:60], "env": ewl_cards(),
+                                       "root": config["root"], "groups": public_groups(hide),
+                                       "status": {k: v for k, v in status.items() if k not in hide},
+                                       "events": [e for e in events if not any(n in e["text"] for n in hide_nm)][:60],
+                                       "env": ewl_cards(),
                                        "now": time.time()})
         if path == "/":
             path = "/index.html"

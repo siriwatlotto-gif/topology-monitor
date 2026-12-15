@@ -361,6 +361,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
       <div><label>ชื่อผู้ใช้กล้อง</label><input id="cUser" autocomplete="off" placeholder="admin"></div>
       <div><label>รหัสผ่านกล้อง</label><input id="cPass" type="password" autocomplete="new-password"></div>
     </div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="cHide"> 🙈 ซ่อนกล้องนี้จากผู้ชม (บัญชีดูอย่างเดียวจะไม่เห็นกล้องนี้ ภาพ และประวัติภาพของกล้องนี้เลย)</label>
     <div id="cPathRow" style="display:none;margin-top:8px"><label>Path ภาพนิ่ง (JPEG)</label><input id="cPath" placeholder="/images/snapshot.jpg"></div>
     <div style="display:flex;gap:10px;align-items:center;margin-top:10px"><button class="btn" onclick="camTest()">🔍 ทดสอบดึงภาพ</button><span class="hint" id="cTestMsg" style="margin:0"></span></div>
     <img id="cPreview" style="display:none;max-width:100%;max-height:220px;border-radius:10px;margin-top:10px;border:1px solid var(--line)">
@@ -456,6 +457,15 @@ body:not(.viewer) .viewerOnly{display:none!important}
 <div class="backdrop" id="pinModal"><div class="modal" style="width:460px">
   <h2>🔒 PIN เข้าระบบ</h2>
   <div class="hint viewerOnly">คุณเข้าระบบด้วย PIN ผู้ชม ดูได้อย่างเดียว ตั้งค่าหรือแก้ไขไม่ได้</div>
+  <div class="viewerOnly">
+    <div class="fg" style="grid-template-columns:1fr">
+      <div><label>PIN ผู้ชมเดิม</label><input id="vOld" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <div><label>PIN ผู้ชมใหม่ (ตัวเลข 6 หลัก)</label><input id="vNew" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <div><label>ยืนยัน PIN ใหม่</label><input id="vNew2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+    </div>
+    <div class="hint" style="color:#fbbf24">PIN ผู้ชมใช้ร่วมกันทุกคน เปลี่ยนแล้วผู้ชมคนอื่นต้องใช้ PIN ใหม่ และจอผู้ชมอื่นจะต้องเข้าระบบใหม่</div>
+    <div class="mfoot" style="margin-top:6px"><span class="sp"></span><button class="btn primary" onclick="viewerChangePin()">เปลี่ยน PIN ผู้ชม</button></div>
+  </div>
   <div class="fg adminOnly" style="grid-template-columns:1fr">
     <div><label>PIN เดิม</label><input id="pOld" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
     <div><label>PIN ใหม่ (ตัวเลข 6 หลัก)</label><input id="pNew" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
@@ -846,7 +856,7 @@ function openHost(hid, gid){ if (VIEWER()) return viewOnly();
   const cc = (h && h.cam) || {brand:"auto", port:80, path:"", user:"", pass_set:false, detect:{}};
   const dd = Object.assign({enabled:false, kind:"person", cooldown_min:5, start:"", end:"", location:"", message:"🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}, cc.detect||{});
   $("cBrand").value = cc.brand; $("cPort").value = cc.port; $("cPath").value = cc.path||""; $("cUser").value = cc.user||"";
-  $("cPass").value = ""; $("cPass").placeholder = cc.pass_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างถ้าไม่เปลี่ยน" : "";
+  $("cPass").value = ""; $("cHide").checked = !!cc.hide_viewer; $("cPass").placeholder = cc.pass_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างถ้าไม่เปลี่ยน" : "";
   $("dOn").checked = dd.enabled; $("dKind").value = dd.kind; $("dCool").value = dd.cooldown_min; $("dStart").value = dd.start; $("dEnd").value = dd.end;
   $("dLoc").value = dd.location||""; $("dMsg").value = dd.message;
   camPush = cc.push || ""; stopDiag(); $("camDiag").style.display = "none"; winHint();
@@ -901,7 +911,7 @@ async function camDiag(){
 }
 function camBrandUi(){ $("cPathRow").style.display = $("cBrand").value === "custom" ? "" : "none"; }
 function camBody(){
-  const c = {brand:$("cBrand").value, port:+$("cPort").value||80, path:$("cPath").value.trim(), user:$("cUser").value.trim(),
+  const c = {hide_viewer:$("cHide").checked, brand:$("cBrand").value, port:+$("cPort").value||80, path:$("cPath").value.trim(), user:$("cUser").value.trim(),
     detect:{enabled:$("dOn").checked, kind:$("dKind").value, cooldown_min:+$("dCool").value||0, start:$("dStart").value, end:$("dEnd").value,
             location:$("dLoc").value.trim(), message:$("dMsg").value.trim()}};
   if ($("cPass").value) c.pass = $("cPass").value;
@@ -1137,7 +1147,13 @@ async function envRefresh(){ try{ await saveEnv(true); await api("POST","/api/en
 
 
 /* ---------- PIN ---------- */
-function openPin(){ ["pOld","pNew","pNew2","pView"].forEach(i=>$(i).value=""); $("vDefault").style.display = AUTH.viewer_default ? "" : "none"; $("pinModal").classList.add("show"); }
+async function viewerChangePin(){
+  const n = $("vNew").value;
+  if (!/^\d{6}$/.test(n)) return toast("PIN ใหม่ต้องเป็นตัวเลข 6 หลัก");
+  if (n !== $("vNew2").value) return toast("PIN ใหม่ทั้งสองช่องไม่ตรงกัน");
+  try{ await api("POST","/api/auth/viewer_change",{old:$("vOld").value, pin:n}); toast("เปลี่ยน PIN ผู้ชมแล้ว ✅"); closeModals(); }catch(e){}
+}
+function openPin(){ ["vOld","vNew","vNew2","pOld","pNew","pNew2","pView"].forEach(i=>$(i).value=""); $("vDefault").style.display = AUTH.viewer_default ? "" : "none"; $("pinModal").classList.add("show"); }
 async function setViewerPin(){
   const n = $("pView").value;
   if (!/^\d{6}$/.test(n)) return toast("PIN ผู้ชมต้องเป็นตัวเลข 6 หลัก");
