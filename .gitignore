@@ -13,3 +13,4 @@ tools/
 certs/*.pem
 certs/*.crt
 certs/*.cer
+snapshots/

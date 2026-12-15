@@ -506,6 +506,8 @@ body:not(.viewer) .viewerOnly{display:none!important}
     <div class="hint" style="margin-left:26px">เปิดออกอินเทอร์เน็ตเฉพาะ "รูปที่เพิ่งส่ง" (ลิงก์สุ่ม หมดอายุ 24 ชม.) หน้า Monitor ไม่ถูกเปิดออกไป · ถ้ามีโดเมน HTTPS ของ รพ. อยู่แล้ว ใส่ช่องด้านล่างแทนได้</div>
     <div class="fg" style="grid-template-columns:1fr;margin-top:6px"><div><label>หรือ ที่อยู่ HTTPS สาธารณะของเครื่องนี้ (ไม่บังคับ)</label><input id="cmPub" placeholder="เช่น https://monitor.โรงพยาบาล.go.th"></div></div>
     <div class="hint">LINE รับรูปได้เฉพาะจากลิงก์ HTTPS ที่เปิดได้จากอินเทอร์เน็ต ถ้าไม่มีทั้งสองแบบ จะส่งเป็นข้อความอย่างเดียว ส่วน Telegram ส่งรูปได้ทันทีไม่ต้องมีลิงก์</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmSave"> 🗂️ เก็บภาพที่ถ่ายเป็นไฟล์ไว้ในเครื่องนี้ (โฟลเดอร์ snapshots ดูย้อนหลังได้ที่หน้า <a href="/snapshots" style="color:#93c5fd">ภาพที่บันทึก</a>)</label>
+    <div class="fg" style="grid-template-columns:1fr 1fr;margin-left:26px"><div><label>เก็บไว้กี่วัน (เก่ากว่านี้ลบอัตโนมัติ)</label><input id="cmKeep" type="number" min="1" max="3650"></div><div><label>พื้นที่สูงสุด (MB) เต็มแล้วลบวันที่เก่าสุดก่อน</label><input id="cmMax" type="number" min="50"></div></div>
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTg"> ส่งรูปเข้า Telegram ด้วย</label>
     <div class="fg"><div><label>Telegram Bot Token</label><input id="cmTok" type="password" autocomplete="new-password"></div><div><label>Chat ID (กลุ่มหรือคน)</label><input id="cmChat" placeholder="-100xxxxxxxxxx"></div></div>
   </div>
@@ -993,7 +995,7 @@ async function openAlert(){ if (VIEWER()) return viewOnly();
   $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
   $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
   const cm = ALERT.cam || {};
-  $("cmNotify").checked = cm.notify !== false; $("cmAlert").checked = !!cm.alert; $("cmTun").checked = !!cm.tunnel; $("cmFmt").value = cm.img_fmt || "flex"; $("cmShots").value = String(cm.shots || 3); tunShow(cm.tunnel_state, cm.tunnel); $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
+  $("cmNotify").checked = cm.notify !== false; $("cmAlert").checked = !!cm.alert; $("cmTun").checked = !!cm.tunnel; $("cmFmt").value = cm.img_fmt || "flex"; $("cmShots").value = String(cm.shots || 3); $("cmSave").checked = cm.save !== false; $("cmKeep").value = cm.keep_days || 30; $("cmMax").value = cm.max_mb || 2000; tunShow(cm.tunnel_state, cm.tunnel); $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
   $("cmChat").value = cm.tg_chat || ""; $("cmTok").value = ""; $("cmTok").placeholder = cm.tg_token ? `ตั้งค่าแล้ว (${cm.tg_token})` : "จาก @BotFather";
   $("nHint").textContent = `ส่งไปที่ ${ALERT.notify_url} · ข้อความจะเข้ากลุ่ม LINE ที่ผูกไว้กับหน่วยบริการใน CMS MOPH Notify (ไม่ต้องใส่เลขบัตร)`;
   $("aRed").checked = ALERT.on_red; $("aYellow").checked = ALERT.on_yellow; $("aRecov").checked = ALERT.on_recovery;
@@ -1022,7 +1024,7 @@ async function saveAlert(silent){
   if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
   if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
   body.notify_enabled = $("nEnabled").checked; body.ssl_insecure = $("sslIns").checked; body.login_notify = $("lgNotify").checked; body.login_alert = $("lgAlert").checked;
-  body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, img_fmt:$("cmFmt").value, shots:+$("cmShots").value, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
+  body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, img_fmt:$("cmFmt").value, shots:+$("cmShots").value, save:$("cmSave").checked, keep_days:+$("cmKeep").value||30, max_mb:+$("cmMax").value||2000, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
   if ($("cmTok").value.trim()) body.cam.tg_token = $("cmTok").value.trim();
   if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
   if ($("nSecret").value.trim()) body.notify_secret_key = $("nSecret").value.trim();

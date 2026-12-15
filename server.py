@@ -872,7 +872,8 @@ def alert_public():
             "login_notify": a["login_notify"], "login_alert": a["login_alert"],
             "cam": {"notify": camalert_cfg()["notify"], "alert": camalert_cfg()["alert"], "public_base": camalert_cfg()["public_base"],
                     "tg_enabled": camalert_cfg()["tg_enabled"], "tg_chat": camalert_cfg()["tg_chat"],
-                    "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"], "img_fmt": camalert_cfg()["img_fmt"], "shots": camalert_cfg()["shots"],
+                    "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"], "img_fmt": camalert_cfg()["img_fmt"], "shots": camalert_cfg()["shots"], "save": camalert_cfg()["save"],
+                    "keep_days": camalert_cfg()["keep_days"], "max_mb": camalert_cfg()["max_mb"],
                     "tunnel_state": tunnel_public()},
             "log": alert_log[:20]}
 
@@ -905,6 +906,14 @@ def alert_update(d):
         if "public_base" in x:
             u = str(x["public_base"] or "").strip()
             ca["public_base"] = u[:200] if (u == "" or u.startswith("https://")) else ca["public_base"]
+        if "save" in x:
+            ca["save"] = bool(x["save"])
+        for k, lo, hi in (("keep_days", 1, 3650), ("max_mb", 50, 1000000)):
+            if k in x:
+                try:
+                    ca[k] = max(lo, min(hi, int(x[k])))
+                except Exception:
+                    pass
         if x.get("shots") in (1, 3, "1", "3"):
             ca["shots"] = int(x["shots"])
         if x.get("img_fmt") in ("flex", "image"):
@@ -1302,7 +1311,7 @@ CAM_BRANDS = {
 }
 CAM_DETECT_DEFAULTS = {"enabled": False, "kind": "person", "cooldown_min": 5, "start": "", "end": "",
                        "location": "", "message": "🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}
-CAMALERT_DEFAULTS = {"notify": True, "alert": False, "tunnel": False, "img_fmt": "flex", "shots": 3, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
+CAMALERT_DEFAULTS = {"notify": True, "alert": False, "tunnel": False, "img_fmt": "flex", "shots": 3, "save": True, "keep_days": 30, "max_mb": 2000, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
 cam_cache = {}        # hid -> {"img": bytes, "t": time, "err": str}
 cam_onvif = {}        # hid -> {"media": url, "events": url, "snap": url, "profile": token, "t": time}
 cam_last_alert = {}   # hid -> time of last people alert (cooldown)
@@ -1643,7 +1652,9 @@ def cam_on_detect(hid, topic):
     cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ กำลังส่งแจ้งเตือน…"}
     add_event("yellow", f"📷 {h.get('name', '')}: ตรวจพบคน")
     def run():
-        res = cam_send_alert(h.get("name", ""), msg, cam_burst(hid, h))
+        shots = cam_burst(hid, h)
+        ev["files"] = snaps_save(hid, shots, now)
+        res = cam_send_alert(h.get("name", ""), msg, shots)
         ev["send"] = res
         cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ → " + res}
     threading.Thread(target=run, daemon=True).start()
@@ -1660,6 +1671,77 @@ def cam_burst(hid, h):
         if img and (not out or img != out[-1]):
             out.append(img)
     return out
+
+
+# ---- detection pictures kept as files: snapshots/YYYY-MM-DD/HHMMSS_<camera id>_<n>.jpg
+SNAP_DIR = os.path.join(BASE_DIR, "snapshots")
+SNAP_FILE_RE = re.compile(r"(\d{6})_([0-9a-f]{8}|test[0-9a-f]*)_(\d)\.jpg")
+
+
+def snaps_save(hid, imgs, t=None):
+    """Write the pictures of one detection. Returns the list of saved names ("YYYY-MM-DD/file.jpg")."""
+    if not camalert_cfg().get("save", True) or not imgs:
+        return []
+    t = t or time.time()
+    day = time.strftime("%Y-%m-%d", time.localtime(t))
+    d = os.path.join(SNAP_DIR, day)
+    out = []
+    try:
+        os.makedirs(d, exist_ok=True)
+        hms = time.strftime("%H%M%S", time.localtime(t))
+        for i, x in enumerate(imgs[:3], 1):
+            name = f"{hms}_{hid}_{i}.jpg"
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(x)
+            out.append(f"{day}/{name}")
+    except OSError as e:
+        print(f"  ! บันทึกภาพไม่ได้: {e}")
+    return out
+
+
+def snaps_cleanup():
+    """Delete days older than keep_days, then the oldest days while the folder is bigger than max_mb."""
+    ca = camalert_cfg()
+    if not os.path.isdir(SNAP_DIR):
+        return
+    days = sorted(n for n in os.listdir(SNAP_DIR) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", n))
+    limit = time.strftime("%Y-%m-%d", time.localtime(time.time() - max(1, int(ca.get("keep_days", 30))) * 86400))
+    import shutil
+    for n in [n for n in days if n < limit]:
+        shutil.rmtree(os.path.join(SNAP_DIR, n), ignore_errors=True)
+        days.remove(n)
+    def size(n):
+        p = os.path.join(SNAP_DIR, n)
+        return sum(os.path.getsize(os.path.join(p, f)) for f in os.listdir(p) if os.path.isfile(os.path.join(p, f)))
+    sizes = {n: size(n) for n in days}
+    total, cap = sum(sizes.values()), max(50, int(ca.get("max_mb", 2000))) * 1048576
+    while days[:-1] and total > cap:          # never deletes today
+        n = days.pop(0)
+        total -= sizes[n]
+        shutil.rmtree(os.path.join(SNAP_DIR, n), ignore_errors=True)
+
+
+def snaps_list(day):
+    """Days that have pictures, and the detections of one day grouped by time + camera."""
+    days = sorted((n for n in os.listdir(SNAP_DIR) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", n)), reverse=True) \
+        if os.path.isdir(SNAP_DIR) else []
+    day = day if day in days else (days[0] if days else "")
+    names = {h["id"]: (h.get("name", ""), (cam_cfg(h)["detect"].get("location") or "")) for g, h in cam_hosts()}
+    groups = {}
+    total = 0
+    if day:
+        for f in sorted(os.listdir(os.path.join(SNAP_DIR, day))):
+            m = SNAP_FILE_RE.fullmatch(f)
+            if not m:
+                continue
+            total += os.path.getsize(os.path.join(SNAP_DIR, day, f))
+            k = (m.group(1), m.group(2))
+            g = groups.setdefault(k, {"time": f"{m.group(1)[:2]}:{m.group(1)[2:4]}:{m.group(1)[4:]}", "hid": m.group(2),
+                                      "name": names.get(m.group(2), ("ทดสอบส่ง" if m.group(2).startswith("test") else m.group(2), ""))[0],
+                                      "location": names.get(m.group(2), ("", ""))[1], "files": []})
+            g["files"].append(f"{day}/{f}")
+    items = sorted(groups.values(), key=lambda x: x["time"], reverse=True)
+    return {"days": days, "day": day, "items": items, "day_mb": round(total / 1048576, 1)}
 
 
 def cam_channels_text():
@@ -2726,6 +2808,25 @@ class Handler(BaseHTTPRequestHandler):
                          "last": cam_lastdet.get(h["id"])} for g, h in cam_hosts()]
                 return self.send_json({"cams": cams, "events": cam_events[:30], "channels": cam_channels_text(),
                                        "title": config["settings"].get("title", "")})
+        if path == "/api/snaps":
+            with lock:
+                return self.send_json(snaps_list((parse_qs(u.query).get("day") or [""])[0]))
+        m = re.fullmatch(r"/api/snaps/file/(\d{4}-\d{2}-\d{2})/([0-9A-Za-z_]+\.jpg)", path)
+        if m and SNAP_FILE_RE.fullmatch(m.group(2)):
+            full = os.path.join(SNAP_DIR, m.group(1), m.group(2))
+            if not os.path.isfile(full):
+                return self.send_json({"error": "ไม่พบภาพ (อาจถูกลบตามกำหนดเก็บแล้ว)"}, 404)
+            with open(full, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "private, max-age=86400")
+            if "dl" in u.query:
+                self.send_header("Content-Disposition", f'attachment; filename="{m.group(1)}_{m.group(2)}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/state":
             with lock:
                 s = dict(config["settings"])
@@ -2739,6 +2840,8 @@ class Handler(BaseHTTPRequestHandler):
             path = "/report.html"
         elif path == "/cameras":
             path = "/cameras.html"
+        elif path == "/snapshots":
+            path = "/snapshots.html"
         full = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
         if not full.startswith(STATIC_DIR) or not os.path.isfile(full):
             self.send_response(404)
@@ -2811,6 +2914,7 @@ class Handler(BaseHTTPRequestHandler):
                 if img:
                     name = h.get("name", "")
                     img = cam_burst(h["id"], h)
+                    snaps_save("test" + h["id"], img)
                     break
             ca = camalert_cfg()
             a = alert_cfg()
@@ -2963,6 +3067,10 @@ def start_threads():
     def backup_loop():
         while True:
             daily_backup()
+            try:
+                snaps_cleanup()
+            except Exception as e:
+                print(f"  ! ลบภาพเก่าไม่ได้: {e}")
             time.sleep(3600)
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=monitor_loop, daemon=True).start()

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ภาพที่บันทึกจากกล้อง · Server Topology Monitor</title>
+<style>
+:root{--bg:#0b1220;--panel:#121e34;--panel2:#17253f;--line:#24365a;--text:#e6edf7;--muted:#8a9bb8;--dim:#5d6f8f}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:"Sarabun","Noto Sans Thai","Segoe UI",Tahoma,sans-serif}
+header{position:sticky;top:0;z-index:5;height:64px;display:flex;align-items:center;gap:12px;padding:0 22px;border-bottom:1px solid var(--line);background:rgba(11,18,32,.95)}
+h1{margin:0;font-size:20px;white-space:nowrap}
+.sp{flex:1}
+.btn,select{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:10px;padding:8px 12px;font-size:14px;font-family:inherit;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:#3b5583}
+.stat{padding:6px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--muted);white-space:nowrap}
+.stat b{color:var(--text);font-size:16px}
+main{padding:16px 22px 60px;display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card .hd{display:flex;align-items:center;gap:10px;padding:9px 12px;font-size:14px}
+.card .hd .t{font-weight:700;font-size:17px;font-variant-numeric:tabular-nums;color:#fbbf24}
+.card .hd .loc{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pics{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:3px;background:#000;aspect-ratio:16/6.2}
+.pics.n1{grid-template-columns:1fr;grid-template-rows:1fr}
+.pics.n2{grid-template-columns:1fr 1fr;grid-template-rows:1fr}
+.pics img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in;background:#050a14}
+.pics img:first-child{grid-row:span 2}
+.pics.n2 img:first-child,.pics.n1 img:first-child{grid-row:auto}
+.empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:80px 0;line-height:1.9}
+#lb{position:fixed;inset:0;background:rgba(3,6,12,.985);display:none;flex-direction:column;z-index:10}
+#lb.show{display:flex}
+#lb .top{display:flex;align-items:center;gap:12px;padding:12px 18px;font-size:15px}
+#lb .img{flex:1;min-height:0;display:grid;place-items:center;padding:0 60px 20px}
+#lb img{max-width:100%;max-height:100%;border-radius:8px}
+#lb .nav{position:absolute;top:50%;transform:translateY(-50%);font-size:34px;background:rgba(255,255,255,.08);border:0;color:#fff;border-radius:50%;width:54px;height:54px;cursor:pointer}
+#credit{position:fixed;left:0;right:0;bottom:0;text-align:center;font-size:12px;color:#6f86ad;padding:7px;background:rgba(11,18,32,.9);border-top:1px solid var(--line)}
+#credit b{color:#93c5fd}
+</style>
+</head>
+<body>
+<header>
+  <h1>🗂️ ภาพที่บันทึกจากกล้อง</h1>
+  <select id="fDay" title="เลือกวัน"></select>
+  <select id="fCam" title="เลือกกล้อง"></select>
+  <div class="stat">พบคน <b id="nEv">0</b> ครั้ง</div>
+  <div class="stat" id="mb"></div>
+  <span class="sp"></span>
+  <a class="btn" href="/cameras">📷 กล้อง</a>
+  <a class="btn" href="/">← Topology</a>
+</header>
+<main id="list"></main>
+<div id="lb"><div class="top"><b id="lbT"></b><span id="lbN" style="color:var(--muted)"></span><span class="sp"></span>
+  <a class="btn" id="lbDl" href="#">⬇️ ดาวน์โหลด</a><button class="btn" onclick="closeLb()">✕ ปิด (Esc)</button></div>
+  <div class="img"><img id="lbImg" alt=""></div>
+  <button class="nav" style="left:10px" onclick="step(-1)">‹</button><button class="nav" style="right:10px" onclick="step(1)">›</button></div>
+<div id="credit">Server Topology Monitor · <b>พัฒนาโดย LOTTO7G</b> · ภาพเก็บไว้ในเครื่องที่รันโปรแกรม ลบอัตโนมัติตามจำนวนวันที่ตั้งไว้</div>
+<script>
+const $ = id=>document.getElementById(id);
+const esc = s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const _f = window.fetch; window.fetch = async (...a)=>{ const r = await _f(...a); if (r.status === 401) location.href = "/login"; return r; };
+let DATA = {items:[]}, FLAT = [], cur = 0;
+const q = new URLSearchParams(location.search);
+async function load(day){
+  DATA = await (await fetch("/api/snaps?day=" + encodeURIComponent(day||""), {cache:"no-store"})).json();
+  $("fDay").innerHTML = DATA.days.map(d=>`<option value="${d}" ${d===DATA.day?"selected":""}>${new Date(d+"T00:00").toLocaleDateString("th-TH",{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</option>`).join("") || `<option>ยังไม่มีภาพ</option>`;
+  const cams = [...new Map(DATA.items.map(i=>[i.hid, i.name])).entries()];
+  const sel = $("fCam").value || q.get("cam") || "";
+  $("fCam").innerHTML = `<option value="">ทุกกล้อง</option>` + cams.map(([id,n])=>`<option value="${id}" ${id===sel?"selected":""}>${esc(n)}</option>`).join("");
+  $("mb").textContent = DATA.day ? `${DATA.day_mb} MB วันนี้` : "";
+  render();
+}
+function render(){
+  const cam = $("fCam").value;
+  const items = DATA.items.filter(i=>!cam || i.hid===cam);
+  $("nEv").textContent = items.length;
+  FLAT = []; items.forEach(i=>i.files.forEach((f,k)=>FLAT.push({f, i, k})));
+  $("list").innerHTML = items.length ? items.map(i=>`<div class="card"><div class="hd"><span class="t">${i.time}</span><b>${esc(i.name)}</b><span class="loc">${esc(i.location)}</span></div>
+    <div class="pics n${i.files.length}">${i.files.map(f=>`<img loading="lazy" src="/api/snaps/file/${f}" onclick="openLb('${f}')" alt="">`).join("")}</div></div>`).join("")
+    : `<div class="empty">ยังไม่มีภาพที่บันทึกไว้${DATA.day ? "ในวันนี้" : ""}<br><small>ภาพจะถูกเก็บเมื่อกล้องตรวจพบคน (เปิด/ปิด และตั้งจำนวนวันที่เก็บได้ที่ 🔔 แจ้งเตือน › กล่องกล้อง)</small></div>`;
+}
+function openLb(f){ cur = Math.max(0, FLAT.findIndex(x=>x.f===f)); show(); $("lb").classList.add("show"); }
+function show(){ const x = FLAT[cur]; if (!x) return;
+  $("lbImg").src = "/api/snaps/file/" + x.f; $("lbDl").href = "/api/snaps/file/" + x.f + "?dl=1";
+  $("lbT").textContent = `${x.i.time} · ${x.i.name}${x.i.location ? " · " + x.i.location : ""}`; $("lbN").textContent = `ช็อต ${x.k+1}/${x.i.files.length} · ${cur+1}/${FLAT.length}`; }
+function step(d){ if (!FLAT.length) return; cur = (cur + d + FLAT.length) % FLAT.length; show(); }
+function closeLb(){ $("lb").classList.remove("show"); }
+document.addEventListener("keydown", e=>{ if (!$("lb").classList.contains("show")) return;
+  if (e.key==="Escape") closeLb(); if (e.key==="ArrowRight") step(1); if (e.key==="ArrowLeft") step(-1); });
+$("fDay").onchange = ()=>load($("fDay").value);
+$("fCam").onchange = render;
+load(q.get("day") || "");
+setInterval(()=>{ if (!$("lb").classList.contains("show") && (!DATA.day || DATA.day === DATA.days[0])) load($("fDay").value); }, 30000);
+</script>
+</body>
+</html>
