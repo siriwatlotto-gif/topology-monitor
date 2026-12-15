@@ -904,7 +904,12 @@ async function camDiag(){
     h += `<div style="margin-top:8px;color:var(--dim)">เหตุการณ์ที่กล้องส่งมา (ล่าสุดอยู่บน) · ตรวจจับแบบ: ${kinds[r.kind]||r.kind}</div>`;
     h += r.raw.length ? r.raw.map(e=>`<div style="border-top:1px solid #1e293b;padding:3px 0">${T(e.t)} ${e.match?"🟢 <b>นับเป็นคน</b>":(e.active?"⚪ ไม่ตรงเงื่อนไข":"⚪ สิ้นสุด/ปกติ")} · <code>${esc(e.topic)}</code> <span style="color:var(--dim)">${esc(e.data)}</span></div>`).join("")
       : `<div style="color:var(--dim)">ยังไม่มีเหตุการณ์ ลองเดินผ่านกล้องในพื้นที่ที่วาดไว้</div>`;
-    if (hook) h += `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">ทางสำรอง (ถ้า ONVIF ไม่ส่งเหตุการณ์): ในหน้าเว็บกล้อง <b>Network › Advanced › HTTP Notification</b> ให้ส่งไปที่<br><code style="user-select:all">${esc(hook)}</code><br><span style="color:var(--dim)">ถ้าเปิดหน้านี้ด้วย localhost ให้เปลี่ยน localhost เป็น IP ของเครื่องที่รันโปรแกรม</span></div>`;
+    if (hook) h += `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b>ทางสำรอง (ถ้า ONVIF ใช้ไม่ได้)</b>: ในหน้าเว็บกล้อง <b>Network › Advanced › HTTP Notification</b> กด Add แล้วใส่
+      <div style="margin:4px 0 0 10px;line-height:1.8">• Server / IP: <code style="user-select:all">${esc(location.hostname)}</code> ${/^(localhost|127\.)/.test(location.hostname) ? '<span style="color:#fbbf24">(ใช้ IP ของเครื่องที่รันโปรแกรมแทน localhost)</span>' : ""}<br>
+      • Port: <code style="user-select:all">${esc(location.port || "80")}</code><br>
+      • Path / URL: <code style="user-select:all">/hook/cam/${esc(r.push)}</code><br>
+      • หรือทั้งลิงก์: <code style="user-select:all">${esc(hook)}</code></div>
+      จากนั้นที่ <b>Alarm › Motion Detection › Linkage</b> ติ๊ก <b>HTTP Notification</b> แล้ว Save · เดินผ่านกล้อง จะเห็นบรรทัด "HTTP Notification จากกล้อง" ในรายการด้านบน</div>`;
     $("camDiag").innerHTML = h;
   };
   await tick(); diagTimer = setInterval(tick, 2000);

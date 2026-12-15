@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.9.0"          # see CHANGELOG.md
+APP_VERSION = "1.9.1"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -1457,8 +1457,16 @@ def onvif_discover(hid, ip, port, user, pw, force=False):
     info = cam_onvif.get(hid)
     if info and not force and time.time() - info["t"] < 3600:
         return info
-    dev = _base(ip, port) + "/onvif/device_service"
-    caps = onvif_call(dev, user, pw, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl"><Category>All</Category></GetCapabilities>')
+    caps = None
+    for path in ("/onvif/device_service", "/onvif/services", "/onvif/Device", "/onvif/device"):
+        dev = _base(ip, port) + path
+        caps = onvif_call(dev, user, pw, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl"><Category>All</Category></GetCapabilities>')
+        if caps is not None and caps.find(".//tds:GetCapabilitiesResponse", NS) is not None:
+            onvif_err.pop(_base(ip, port) + "/onvif/device_service", None)
+            break
+        if not re.search(r"404|ActionNotSupported", onvif_err.get(dev, "")):
+            break
+        caps = None
     if caps is None:
         return None
     media = _find(caps, ".//tt:Media/tt:XAddr")
@@ -1908,6 +1916,39 @@ def telegram_send(token, chat, text, img=None, base="https://api.telegram.org"):
         return False, f"เชื่อมต่อ Telegram ไม่ได้: {e}"
 
 
+def _event_urls(info, ip, port):
+    """The event service address the camera reported, then common paths (some firmwares report a wrong one)."""
+    base = _base(ip, port)
+    out = [info.get("events") or ""]
+    for path in ("/onvif/event_service", "/onvif/Events", "/onvif/events_service", "/onvif/services"):
+        out.append(base + path)
+    seen, res = set(), []
+    for u in out:
+        if u and u not in seen:
+            seen.add(u)
+            res.append(u)
+    return res
+
+
+def _subscribe(urls, user, pw):
+    """Try each event URL until CreatePullPointSubscription works. Returns (address, url_used, error_text)."""
+    errs = []
+    for u in urls:
+        r = onvif_call(u, user, pw,
+                       '<CreatePullPointSubscription xmlns="http://www.onvif.org/ver10/events/wsdl">'
+                       '<InitialTerminationTime>PT10M</InitialTerminationTime></CreatePullPointSubscription>')
+        addr = _find(r, ".//tev:SubscriptionReference/wsa:Address") if r is not None else ""
+        if addr:
+            return addr, u, ""
+        e = onvif_err.get(u) or (_fault_text(r) if r is not None else "") or "ไม่มีคำตอบ"
+        onvif_err[u] = e
+        errs.append((u, e))
+        if not re.search(r"404|ActionNotSupported|HTTP 405|HTTP 400", e):
+            break               # a real answer from the right place (e.g. not authorized, unreachable): stop here
+    u, e = errs[0] if errs else ("", "")
+    return "", u, e
+
+
 def cam_event_worker(hid, stop):
     """Subscribe to the camera's ONVIF events (pull point) and wait for people detection."""
     back = 10
@@ -1917,26 +1958,29 @@ def cam_event_worker(hid, stop):
             return
         c = cam_cfg(h)
         info = onvif_discover(hid, h.get("ip", ""), c["port"], c["user"], c["pass"], force=True)
-        if not info or not info.get("events"):
-            dev = _base(h.get("ip", ""), c["port"]) + "/onvif/device_service"
-            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(dev, "เชื่อม ONVIF ไม่ได้") if onvif_err.get(dev) \
-                else "กล้องไม่มี ONVIF Events (เปิด ONVIF ในกล้องหรือยัง) · ใช้ทางสำรอง HTTP Notification ได้"
-            stop.wait(min(back, 120))
-            back = min(back * 2, 120)
-            continue
-        r = onvif_call(info["events"], c["user"], c["pass"],
-                       '<CreatePullPointSubscription xmlns="http://www.onvif.org/ver10/events/wsdl">'
-                       '<InitialTerminationTime>PT3M</InitialTerminationTime></CreatePullPointSubscription>')
-        addr = _find(r, ".//tev:SubscriptionReference/wsa:Address") if r is not None else ""
+        dev = _base(h.get("ip", ""), c["port"]) + "/onvif/device_service"
+        if not info:
+            # the device service did not answer: still try the usual event addresses directly
+            cam_raw_add(hid, "ℹ อ่านข้อมูลกล้องทาง ONVIF ไม่ได้ (" + (onvif_err.get(dev) or "ไม่มีคำตอบ") + ") ลองต่อเหตุการณ์โดยตรง", "", False, False)
+            info = {"events": ""}
+        addr, used, err = _subscribe(_event_urls(info, h.get("ip", ""), c["port"]), c["user"], c["pass"])
         if not addr:
-            if r is not None and not onvif_err.get(info["events"]):
-                onvif_err[info["events"]] = _fault_text(r)
-            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(info["events"], "สมัครรับเหตุการณ์จากกล้องไม่สำเร็จ")
+            path = urlparse(used).path if used else ""
+            if re.search(r"404|ActionNotSupported", err or ""):
+                msg = (f"เชื่อม ONVIF Events ไม่ได้ ({err} ที่ {path}) · ตรวจในกล้องว่าเปิด ONVIF อยู่ (Network › Advanced › Onvif) "
+                       "และ HTTP Port ในโปรแกรมตรงกับกล้อง ถ้ายังไม่ได้ ให้ใช้ทางสำรอง HTTP Notification (ดูในปุ่ม 🩺)")
+            else:
+                msg = evt_reason(used, f"สมัครรับเหตุการณ์จากกล้องไม่สำเร็จ (ที่ {path})") if used else \
+                    "กล้องไม่มีบริการเหตุการณ์ ONVIF · ใช้ทางสำรอง HTTP Notification ได้"
+            cam_cache.setdefault(hid, {})["evt_err"] = msg
+            cam_raw_add(hid, "⚠ " + msg, "", False, False)
             stop.wait(min(back, 120))
             back = min(back * 2, 120)
             continue
+        if used != info.get("events"):
+            info["events"] = used
         cam_cache.setdefault(hid, {})["evt_err"] = ""
-        cam_raw_add(hid, "— เชื่อมต่อรับเหตุการณ์จากกล้องสำเร็จ (ONVIF PullPoint) —", "", False, False)
+        cam_raw_add(hid, "— เชื่อมต่อรับเหตุการณ์จากกล้องสำเร็จ (ONVIF PullPoint) —", urlparse(addr).path, False, False)
         back = 10
         hdr = f'<wsa:To s:mustUnderstand="1">{xesc(addr)}</wsa:To>'
         renewed = time.time()
@@ -1948,7 +1992,7 @@ def cam_event_worker(hid, stop):
                              '<Timeout>PT5S</Timeout><MessageLimit>20</MessageLimit></PullMessages>', hdr, timeout=15)
             if res is None or res.find(".//tev:PullMessagesResponse", NS) is None:
                 fails += 1
-                stop.wait(2)
+                stop.wait(1)
                 continue
             fails = 0
             hit = None
@@ -1960,14 +2004,16 @@ def cam_event_worker(hid, stop):
             cam_cache.setdefault(hid, {})["evt_ok"] = time.time()
             if hit and c["detect"]["enabled"]:
                 cam_on_detect(hid, hit)
-            if time.time() - renewed > 60:      # short lease (3 min): a subscription left by a closed program ends fast
+            if time.time() - renewed > 120:
                 onvif_call(addr, c["user"], c["pass"],
-                           '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT3M</TerminationTime></Renew>', hdr)
+                           '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT10M</TerminationTime></Renew>', hdr)
                 renewed = time.time()
-        if fails >= 3:
-            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(addr, "การรับเหตุการณ์จากกล้องหลุด กำลังต่อใหม่")
-        if addr:
+        if stop.is_set():
             onvif_call(addr, c["user"], c["pass"], '<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>', hdr, timeout=3)
+            return
+        # the subscription ended (expired / camera restarted): note it and subscribe again right away
+        cam_raw_add(hid, "ℹ การรับเหตุการณ์หมดอายุ กำลังต่อใหม่อัตโนมัติ", onvif_err.get(addr, ""), False, False)
+        onvif_call(addr, c["user"], c["pass"], '<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>', hdr, timeout=3)
 
 
 def cam_detect_loop():
