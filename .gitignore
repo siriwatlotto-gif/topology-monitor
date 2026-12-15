@@ -8,3 +8,8 @@ backup/
 __pycache__/
 *.pyc
 *.tmbak
+# machine-specific: downloaded cloudflared and HTTPS certificates
+tools/
+certs/*.pem
+certs/*.crt
+certs/*.cer

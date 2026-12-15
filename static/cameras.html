@@ -92,7 +92,8 @@ async function loadCams(){
   $("nDet").textContent = CAMS.filter(c=>c.detect).length;
   if (first || sig !== loadCams.sig){ loadCams.sig = sig; build(); } else CAMS.forEach(updateTile);
   // detections
-  $("evs").innerHTML = r.events.slice(0,6).map(e=>`<span class="ev">${new Date(e.t*1000).toLocaleTimeString("th-TH",{hour12:false})} <b>${esc(e.name)}</b></span>`).join(" · ") || "–";
+  const warn = (CAMS.some(c=>c.detect) && r.channels) ? `<span class="ev" style="color:#fca5a5">⚠ ${esc(r.channels)}</span> · ` : "";
+  $("evs").innerHTML = warn + (r.events.slice(0,4).map(e=>`<span class="ev" title="${esc(e.send||"")}">${new Date(e.t*1000).toLocaleTimeString("th-TH",{hour12:false})} <b>${esc(e.name)}</b> ${esc(e.send||"")}</span>`).join(" · ") || "–");
   r.events.filter(e=>e.t > lastEv && lastEv).forEach(e=>{ const t = tiles[e.hid]; if (t){ t.el.classList.remove("hit"); void t.el.offsetWidth; t.el.classList.add("hit"); } });
   if (r.events.length) lastEv = Math.max(lastEv || 1, r.events[0].t);
 }
@@ -138,7 +139,7 @@ function updateTile(c){
   t.el.querySelector(".nm").textContent = c.name;
   t.el.querySelector(".sub").textContent = c.note || c.ip;
   t.el.querySelector(".det").textContent = c.detect ? (c.evt_err ? "⚠ ตรวจจับไม่ได้" : "🚶 ตรวจจับ") : "";
-  t.el.querySelector(".det").title = c.evt_err || "";
+  t.el.querySelector(".det").title = c.evt_err || (c.last ? new Date(c.last.t*1000).toLocaleTimeString("th-TH",{hour12:false}) + " " + c.last.why : "");
 }
 let inflight = 0;
 async function tick(id){

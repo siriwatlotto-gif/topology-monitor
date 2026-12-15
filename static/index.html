@@ -361,12 +361,15 @@ header .clock{min-width:150px}
     <div class="chan" style="margin-top:12px"><div class="chanh"><label class="chk big"><input type="checkbox" id="dOn"> <span>🚶 แจ้งเตือนเมื่อพบคนเดิน (ส่ง LINE พร้อมรูป)</span></label></div>
       <div class="fg" style="grid-template-columns:1.5fr 1.4fr .9fr .9fr .9fr">
         <div><label>ตำแหน่ง (แสดงในข้อความ)</label><input id="dLoc" placeholder="เช่น บันไดชั้น 2 ฝั่งทางหนีไฟ"></div>
-        <div><label>ตรวจจับ</label><select id="dKind"><option value="person">เฉพาะคน (Human / บุกรุกพื้นที่ / ข้ามเส้น)</option><option value="any">ทุกการเคลื่อนไหว (Motion)</option></select></div>
+        <div><label>ตรวจจับ</label><select id="dKind"><option value="person">เฉพาะคน (Human / บุกรุกพื้นที่ / ข้ามเส้น)</option><option value="any">คน + การเคลื่อนไหว (Motion)</option><option value="all">ทุกเหตุการณ์ที่กล้องส่งมา</option></select></div>
         <div><label>ส่งซ้ำได้ทุก (นาที)</label><input id="dCool" type="number" min="0" max="1440"></div>
-        <div><label>เริ่มเวลา</label><input id="dStart" type="time"></div>
-        <div><label>ถึงเวลา</label><input id="dEnd" type="time"></div>
+        <div><label>เริ่มเวลา</label><input id="dStart" type="time" oninput="winHint()"></div>
+        <div><label>ถึงเวลา</label><input id="dEnd" type="time" oninput="winHint()"></div>
       </div>
       <div style="margin-top:8px"><label>ข้อความ ({location} = ตำแหน่ง, {camera} = ชื่อกล้อง, {time} = เวลา, {date} = วันที่)</label><input id="dMsg"></div>
+      <div class="hint" id="dWin"></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn" onclick="camDiag()">🩺 ตรวจสอบการแจ้งเตือน (ดูสด)</button><span class="hint" style="margin:0">กดแล้วลองเดินผ่านกล้อง จะเห็นทันทีว่ากล้องส่งอะไรมา และทำไมส่ง / ไม่ส่ง</span></div>
+      <div id="camDiag" style="display:none;margin-top:10px;background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;max-height:320px;overflow:auto"></div>
       <div class="hint">ใช้ระบบตรวจจับของกล้องเอง ผ่าน ONVIF Events: เปิด "Human detection / Intrusion / Cross line" ในหน้าเว็บของกล้อง และวาดพื้นที่หรือเส้นที่ต้องการตรวจไว้ที่กล้อง กล้องจะแจ้งเฉพาะคนที่เข้าในพื้นที่นั้น · เว้นเวลาว่าง = ตรวจตลอด 24 ชม.</div>
     </div>
   </div>
@@ -486,11 +489,17 @@ header .clock{min-width:150px}
   <div class="chan"><div class="chanh"><label class="chk big" style="cursor:default"><span>📷 แจ้งเตือนจากกล้อง (พบคนเดิน)</span></label>
     <button class="btn" onclick="testAlert('cam')">📨 ทดสอบส่ง</button></div>
     <label class="chk"><input type="checkbox" id="cmNotify"> ส่งข้อความเข้า MOPH Notify (กลุ่ม LINE) ใช้คีย์ของ MOPH Notify ด้านบน</label>
-    <div class="fg" style="grid-template-columns:1fr;margin-top:6px"><div><label>ที่อยู่ HTTPS สาธารณะของเครื่องนี้ (ไม่บังคับ · ใส่เมื่อต้องการให้ LINE แสดงรูป)</label><input id="cmPub" placeholder="เช่น https://monitor.โรงพยาบาล.go.th"></div></div>
-    <div class="hint">LINE รับรูปได้เฉพาะจากลิงก์ HTTPS ที่เปิดได้จากอินเทอร์เน็ต ถ้าไม่มี จะส่งเป็นข้อความอย่างเดียว ส่วน Telegram ส่งรูปได้ทันทีไม่ต้องมีลิงก์</div>
+    <label class="chk"><input type="checkbox" id="cmAlert"> ส่งเข้า หมอพร้อม (MOPH Alert) ถึงผู้รับตามเลขบัตรด้านบนด้วย (ข้อความอย่างเดียว)</label>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTun"> 🖼️ ส่งรูปเข้า LINE ด้วย Cloudflare Tunnel (ฟรี ไม่ต้องมีโดเมน ไม่ต้องสมัคร)</label>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 0 26px"><span class="hint" id="tunState" style="margin:0"></span><button class="btn" id="tunDl" style="display:none" onclick="tunDownload()">⬇️ ดาวน์โหลด cloudflared</button></div>
+    <div class="hint" style="margin-left:26px">เปิดออกอินเทอร์เน็ตเฉพาะ "รูปที่เพิ่งส่ง" (ลิงก์สุ่ม หมดอายุ 24 ชม.) หน้า Monitor ไม่ถูกเปิดออกไป · ถ้ามีโดเมน HTTPS ของ รพ. อยู่แล้ว ใส่ช่องด้านล่างแทนได้</div>
+    <div class="fg" style="grid-template-columns:1fr;margin-top:6px"><div><label>หรือ ที่อยู่ HTTPS สาธารณะของเครื่องนี้ (ไม่บังคับ)</label><input id="cmPub" placeholder="เช่น https://monitor.โรงพยาบาล.go.th"></div></div>
+    <div class="hint">LINE รับรูปได้เฉพาะจากลิงก์ HTTPS ที่เปิดได้จากอินเทอร์เน็ต ถ้าไม่มีทั้งสองแบบ จะส่งเป็นข้อความอย่างเดียว ส่วน Telegram ส่งรูปได้ทันทีไม่ต้องมีลิงก์</div>
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTg"> ส่งรูปเข้า Telegram ด้วย</label>
     <div class="fg"><div><label>Telegram Bot Token</label><input id="cmTok" type="password" autocomplete="new-password"></div><div><label>Chat ID (กลุ่มหรือคน)</label><input id="cmChat" placeholder="-100xxxxxxxxxx"></div></div>
   </div>
+  <div class="chan"><label class="chk"><input type="checkbox" id="sslIns"> ไม่ตรวจใบรับรอง HTTPS ตอนส่งแจ้งเตือน (ใช้เมื่อขึ้น CERTIFICATE_VERIFY_FAILED และวิธีอื่นไม่ได้ผล)</label>
+    <div class="hint" style="color:#fbbf24">⚠ ปกติไม่ต้องติ๊ก โปรแกรมจะขอใบรับรองจาก Windows ให้เองก่อน การติ๊กทำให้ไม่รู้ว่าปลายทางเป็นของจริงหรือไม่ ใช้เฉพาะในเครือข่าย รพ. ที่ไฟร์วอลล์ดักตรวจ HTTPS</div></div>
   <div class="hint">Client ID / Secret / เลขบัตร เก็บไว้ในไฟล์ config.json บนเครื่องนี้เท่านั้น หน้าเว็บจะแสดงแบบปิดบังบางส่วน และจะไม่ถูกใส่ในรายงานหรือไฟล์ส่งออก</div>
   <div class="sec"><label>เงื่อนไขการแจ้ง</label>
     <div class="opts">
@@ -824,6 +833,7 @@ function openHost(hid, gid){
   $("cPass").value = ""; $("cPass").placeholder = cc.pass_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างถ้าไม่เปลี่ยน" : "";
   $("dOn").checked = dd.enabled; $("dKind").value = dd.kind; $("dCool").value = dd.cooldown_min; $("dStart").value = dd.start; $("dEnd").value = dd.end;
   $("dLoc").value = dd.location||""; $("dMsg").value = dd.message;
+  camPush = cc.push || ""; stopDiag(); $("camDiag").style.display = "none"; winHint();
   $("cPreview").style.display = "none"; $("cTestMsg").textContent = "";
   renderOs(); renderSvc(); camBrandUi();
   let idx = 0;
@@ -840,6 +850,38 @@ function pickOs(k){
   selOs = k;
   if (k === "camera" && !editHostId && !svcDraft.length){ svcDraft = [{name:"HTTP", port:80, type:"custom"}, {name:"RTSP", port:554, type:"custom"}]; renderSvc(); }
   renderOs();
+}
+let camPush = "", diagTimer = null;
+function winHint(){
+  const s = $("dStart").value, e = $("dEnd").value;
+  $("dWin").textContent = !(s && e) ? "⏰ แจ้งตลอด 24 ชม. (ไม่ได้กำหนดเวลา)" :
+    s <= e ? `⏰ แจ้งเฉพาะ ${s} ถึง ${e} น. (วันเดียวกัน)` : `⏰ แจ้งตั้งแต่ ${s} น. ข้ามคืนไปถึง ${e} น. ของอีกวัน (นอกนั้นไม่แจ้ง)`;
+}
+function stopDiag(){ if (diagTimer){ clearInterval(diagTimer); diagTimer = null; } }
+async function camDiag(){
+  if (!editHostId){ $("camDiag").style.display = ""; $("camDiag").innerHTML = "กด บันทึก กล้องตัวนี้ก่อน แล้วเปิดแก้ไขอีกครั้ง"; return; }
+  $("camDiag").style.display = ""; $("camDiag").innerHTML = "กำลังโหลด…";
+  stopDiag(); const hid = editHostId;
+  const tick = async ()=>{
+    if (!$("hostModal").classList.contains("show") || editHostId !== hid) return stopDiag();
+    let r; try{ r = await (await fetch(`/api/cam/${hid}/events`)).json(); }catch(e){ return; }
+    if (!r || !r.raw){ $("camDiag").innerHTML = "ยังไม่พบกล้องนี้ กด บันทึก ก่อน"; return; }
+    const T = t=>new Date(t*1000).toLocaleTimeString("th-TH",{hour12:false});
+    const ok = (b,y,n)=>`<div>${b?"✅":"❌"} ${b?y:n}</div>`;
+    const kinds = {person:"เฉพาะคน", any:"คน + Motion", all:"ทุกเหตุการณ์"};
+    const hook = r.push ? `${location.protocol}//${location.host}/hook/cam/${r.push}` : "";
+    let h = ok(r.enabled, "เปิดแจ้งเตือนคนเดินแล้ว (บันทึกแล้ว)", "ยังไม่ได้ติ๊ก แจ้งเตือนเมื่อพบคนเดิน หรือยังไม่ได้กด บันทึก")
+      + (r.enabled ? ok(r.running && !r.evt_err && r.evt_ok, `เชื่อมรับเหตุการณ์ ONVIF ได้ (ล่าสุด ${r.evt_ok?T(r.evt_ok):"-"})`, r.evt_err || "กำลังเชื่อมต่อรับเหตุการณ์จากกล้อง… (รอ 10-20 วินาที)") : "")
+      + ok(r.in_window, r.start&&r.end ? `ตอนนี้อยู่ในช่วงเวลาแจ้ง (${r.start}–${r.end})` : "แจ้งตลอด 24 ชม.", `ตอนนี้อยู่นอกช่วงเวลาแจ้ง (${r.start}–${r.end}) จะไม่ส่ง`)
+      + ok(!r.channels, "ตั้งช่องทางส่งแล้ว", r.channels)
+      + (r.last ? `<div style="margin-top:6px">🕒 ล่าสุด ${T(r.last.t)}: <b>${esc(r.last.why)}</b></div>` : `<div style="margin-top:6px;color:var(--dim)">ยังไม่มีการตรวจพบตั้งแต่เปิดโปรแกรม</div>`);
+    h += `<div style="margin-top:8px;color:var(--dim)">เหตุการณ์ที่กล้องส่งมา (ล่าสุดอยู่บน) · ตรวจจับแบบ: ${kinds[r.kind]||r.kind}</div>`;
+    h += r.raw.length ? r.raw.map(e=>`<div style="border-top:1px solid #1e293b;padding:3px 0">${T(e.t)} ${e.match?"🟢 <b>นับเป็นคน</b>":(e.active?"⚪ ไม่ตรงเงื่อนไข":"⚪ สิ้นสุด/ปกติ")} · <code>${esc(e.topic)}</code> <span style="color:var(--dim)">${esc(e.data)}</span></div>`).join("")
+      : `<div style="color:var(--dim)">ยังไม่มีเหตุการณ์ ลองเดินผ่านกล้องในพื้นที่ที่วาดไว้</div>`;
+    if (hook) h += `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">ทางสำรอง (ถ้า ONVIF ไม่ส่งเหตุการณ์): ในหน้าเว็บกล้อง <b>Network › Advanced › HTTP Notification</b> ให้ส่งไปที่<br><code style="user-select:all">${esc(hook)}</code><br><span style="color:var(--dim)">ถ้าเปิดหน้านี้ด้วย localhost ให้เปลี่ยน localhost เป็น IP ของเครื่องที่รันโปรแกรม</span></div>`;
+    $("camDiag").innerHTML = h;
+  };
+  await tick(); diagTimer = setInterval(tick, 2000);
 }
 function camBrandUi(){ $("cPathRow").style.display = $("cBrand").value === "custom" ? "" : "none"; }
 function camBody(){
@@ -915,6 +957,16 @@ async function saveRoot(){ try{ await api("PUT","/api/root",{name:$("rName").val
 
 /* ---------- MOPH Alert settings ---------- */
 let ALERT = null, alertAdd = [], alertRemove = [];
+function tunShow(t, on){
+  t = t || {}; const icon = {on:"🟢", starting:"🟡", error:"🔴", off:"⚪"}[t.state] || "⚪";
+  $("tunState").textContent = on ? `${icon} ${t.msg || ""}${t.url ? " · " + t.url : ""}` : (t.have_bin ? "มีโปรแกรม cloudflared แล้ว" : "");
+  $("tunDl").style.display = t.have_bin ? "none" : "";
+}
+async function tunDownload(){
+  $("tunState").textContent = "⏳ กำลังดาวน์โหลด cloudflared จาก GitHub ของ Cloudflare (ประมาณ 60 MB)…";
+  try{ const r = await api("POST","/api/tunnel/download",{}); toast(r.detail); }catch(e){}
+  const a = await loadAlert(); tunShow((a.cam||{}).tunnel_state, $("cmTun").checked);
+}
 async function loadAlert(){ ALERT = await (await fetch("/api/alert", {cache:"no-store"})).json(); $("alertBtn").classList.toggle("on", !!(ALERT.enabled || ALERT.notify_enabled)); return ALERT; }
 function validCid(c){ if(!/^\d{13}$/.test(c)) return false; let t=0; for(let i=0;i<12;i++) t+= +c[i]*(13-i); return (11 - t%11)%10 === +c[12]; }
 async function openAlert(){
@@ -923,11 +975,11 @@ async function openAlert(){
   $("aKey").placeholder = ALERT.client_key ? `ตั้งค่าแล้ว (${ALERT.client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง Client ID จาก CMS MOPH ALERTING";
   $("aSecret").placeholder = ALERT.secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง Secret";
   $("aKeyHint").textContent = `ส่งไปที่ ${ALERT.url}`;
-  $("nEnabled").checked = ALERT.notify_enabled; $("nKey").value = ""; $("nSecret").value = "";
+  $("nEnabled").checked = ALERT.notify_enabled; $("sslIns").checked = !!ALERT.ssl_insecure; $("nKey").value = ""; $("nSecret").value = "";
   $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
   $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
   const cm = ALERT.cam || {};
-  $("cmNotify").checked = cm.notify !== false; $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
+  $("cmNotify").checked = cm.notify !== false; $("cmAlert").checked = !!cm.alert; $("cmTun").checked = !!cm.tunnel; tunShow(cm.tunnel_state, cm.tunnel); $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
   $("cmChat").value = cm.tg_chat || ""; $("cmTok").value = ""; $("cmTok").placeholder = cm.tg_token ? `ตั้งค่าแล้ว (${cm.tg_token})` : "จาก @BotFather";
   $("nHint").textContent = `ส่งไปที่ ${ALERT.notify_url} · ข้อความจะเข้ากลุ่ม LINE ที่ผูกไว้กับหน่วยบริการใน CMS MOPH Notify (ไม่ต้องใส่เลขบัตร)`;
   $("aRed").checked = ALERT.on_red; $("aYellow").checked = ALERT.on_yellow; $("aRecov").checked = ALERT.on_recovery;
@@ -955,8 +1007,8 @@ async function saveAlert(silent){
     confirm_checks:+$("aConfirm").value||2, repeat_min:+$("aRepeat").value||0, add:alertAdd, remove:alertRemove};
   if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
   if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
-  body.notify_enabled = $("nEnabled").checked;
-  body.cam = {notify:$("cmNotify").checked, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
+  body.notify_enabled = $("nEnabled").checked; body.ssl_insecure = $("sslIns").checked;
+  body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
   if ($("cmTok").value.trim()) body.cam.tg_token = $("cmTok").value.trim();
   if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
   if ($("nSecret").value.trim()) body.notify_secret_key = $("nSecret").value.trim();
@@ -1078,7 +1130,7 @@ async function changePin(){
 }
 async function logout(){ await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}); location.href = "/login"; }
 
-function closeModals(){ document.querySelectorAll(".backdrop").forEach(b=>b.classList.remove("show")); }
+function closeModals(){ stopDiag(); document.querySelectorAll(".backdrop").forEach(b=>b.classList.remove("show")); }
 document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeModals(); });
 document.querySelectorAll(".backdrop").forEach(b=>b.addEventListener("mousedown", e=>{ if(e.target===b) closeModals(); }));
 

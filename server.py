@@ -474,7 +474,8 @@ ALERT_DEFAULTS = {"enabled": False, "client_key": "", "secret_key": "", "recipie
                   "on_yellow": True, "on_red": True, "on_recovery": True,
                   "confirm_checks": 2, "repeat_min": 60, "url": MOPH_URL,
                   # MOPH Notify: posts into the hospital's LINE group via LINE OA หมอพร้อม (no ID numbers needed)
-                  "notify_enabled": False, "notify_client_key": "", "notify_secret_key": "", "notify_url": NOTIFY_URL}
+                  "notify_enabled": False, "notify_client_key": "", "notify_secret_key": "", "notify_url": NOTIFY_URL,
+                  "ssl_insecure": False}
 alert_state = {}     # target id -> {"sent": state, "pend": state, "n": count, "last": time, "since": time}
 alert_log = []       # recent sends (never holds keys or ID numbers)
 
@@ -539,7 +540,7 @@ def moph_post(url, ckey, skey, body, label):
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "client-key": ckey, "secret-key": skey})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with https_open(req, timeout=20) as r:
             res = json.loads(r.read().decode("utf-8", "ignore") or "{}")
     except urllib.error.HTTPError as e:
         try:
@@ -547,10 +548,135 @@ def moph_post(url, ckey, skey, body, label):
         except Exception:
             res = {"message_code": e.code, "message": str(e.reason)}
     except Exception as e:
-        return False, f"เชื่อมต่อ {label} ไม่ได้: {e}"
+        return False, f"เชื่อมต่อ {label} ไม่ได้: {getattr(e, 'reason', e)}"
     code = res.get("message_code")
     ok = code == 200
     return ok, f"{code} {res.get('message', '')}".strip()
+
+
+# ------------------------------------------------------------ HTTPS out ---
+# Python checks HTTPS certificates itself. On some Windows PCs it fails with
+# "CERTIFICATE_VERIFY_FAILED / unable to get local issuer certificate" even though the browser works:
+# the server did not send its intermediate certificate, Windows has not downloaded the root yet,
+# or the hospital firewall inspects HTTPS with its own certificate.
+# Fix order: 1) certificates in the certs/ folder  2) ask Windows itself to build and trust the chain
+# (PowerShell / .NET, the same check the browser does) and keep those certificates in certs/auto-windows.pem
+# 3) only if the person ticked it: skip the check (warned in the UI).
+import ssl
+CERT_DIR = os.path.join(BASE_DIR, "certs")
+_ssl_ctx = None
+_ssl_tried = set()
+
+
+def _cert_files():
+    out = []
+    if os.path.isdir(CERT_DIR):
+        for n in sorted(os.listdir(CERT_DIR)):
+            if n.lower().endswith((".pem", ".crt", ".cer")):
+                out.append(os.path.join(CERT_DIR, n))
+    return out
+
+
+def ssl_ctx():
+    global _ssl_ctx
+    if _ssl_ctx is None:
+        ctx = ssl.create_default_context()          # on Windows this also reads the Windows certificate store
+        for f in _cert_files():
+            try:
+                raw = open(f, "rb").read()
+                if b"-----BEGIN CERTIFICATE-----" in raw:
+                    ctx.load_verify_locations(cadata=raw.decode("ascii", "ignore"))
+                else:
+                    ctx.load_verify_locations(cadata=raw)      # DER (.cer exported from Windows)
+            except Exception as e:
+                print(f"  ! อ่านใบรับรอง {os.path.basename(f)} ไม่ได้: {e}")
+        _ssl_ctx = ctx
+    return _ssl_ctx
+
+
+_PS_CHAIN = r"""
+$ErrorActionPreference='Stop'
+$h='{host}'; $p={port}
+$tcp=New-Object Net.Sockets.TcpClient($h,$p)
+$cb=[Net.Security.RemoteCertificateValidationCallback]{{ param($a,$b,$c,$d) $true }}
+$ssl=New-Object Net.Security.SslStream($tcp.GetStream(),$false,$cb)
+$ssl.AuthenticateAsClient($h)
+$cert=New-Object Security.Cryptography.X509Certificates.X509Certificate2($ssl.RemoteCertificate)
+$ch=New-Object Security.Cryptography.X509Certificates.X509Chain
+$ch.ChainPolicy.RevocationMode='NoCheck'
+if(-not $ch.Build($cert)){{ $ch.ChainStatus | % {{ [Console]::Error.WriteLine($_.StatusInformation) }}; exit 2 }}
+$i=0; foreach($e in $ch.ChainElements){{ if($i -gt 0){{ 'CERT ' + [Convert]::ToBase64String($e.Certificate.RawData) }}; $i++ }}
+$tcp.Close()
+"""
+
+
+def windows_fetch_chain(host, port=443):
+    """Let Windows build + trust the certificate chain for host, save the issuer certificates. Returns (ok, msg)."""
+    if not IS_WINDOWS:
+        return False, "ไม่ใช่ Windows"
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host or ""):
+        return False, "ชื่อเครื่องไม่ถูกต้อง"
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                            _PS_CHAIN.format(host=host, port=int(port))],
+                           capture_output=True, timeout=40, creationflags=0x08000000)
+    except Exception as e:
+        return False, f"เรียก PowerShell ไม่ได้: {e}"
+    out = r.stdout.decode("utf-8", "ignore")
+    pems = []
+    for line in out.splitlines():
+        if line.startswith("CERT "):
+            try:
+                pems.append(ssl.DER_cert_to_PEM_cert(base64.b64decode(line[5:].strip())))
+            except Exception:
+                pass
+    if r.returncode != 0 or not pems:
+        err = (r.stderr.decode("utf-8", "ignore").strip().splitlines() or [""])[-1][:150]
+        return False, f"Windows เองก็ไม่เชื่อใบรับรองของ {host} ({err or 'ไม่ทราบสาเหตุ'})"
+    os.makedirs(CERT_DIR, exist_ok=True)
+    f = os.path.join(CERT_DIR, "auto-windows.pem")
+    old = open(f, encoding="ascii", errors="ignore").read() if os.path.exists(f) else ""
+    add = [p for p in pems if p.strip() not in old]
+    if add:
+        with open(f, "a", encoding="ascii") as fh:
+            fh.write(f"# {host} ({time.strftime('%Y-%m-%d')}) ใบรับรองที่ Windows ตรวจแล้วว่าเชื่อถือได้\n" + "".join(add))
+    return True, f"ดึงใบรับรองของ {host} จาก Windows แล้ว {len(pems)} ใบ"
+
+
+def _is_cert_error(e):
+    r = getattr(e, "reason", e)
+    return isinstance(r, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def https_open(req, timeout=20):
+    """urllib.urlopen with the certificate fixes above. Raises with a clear Thai message on certificate errors."""
+    global _ssl_ctx
+    host = urlparse(req.full_url).hostname or ""
+    if not req.full_url.lower().startswith("https://"):
+        return urllib.request.urlopen(req, timeout=timeout)
+    try:
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx())
+    except Exception as e:
+        if not _is_cert_error(e):
+            raise
+        first = e
+    if IS_WINDOWS and host not in _ssl_tried:
+        _ssl_tried.add(host)
+        ok, msg = windows_fetch_chain(host, urlparse(req.full_url).port or 443)
+        print(f"  [HTTPS] {msg}")
+        if ok:
+            _ssl_ctx = None
+            try:
+                return urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx())
+            except Exception as e:
+                if not _is_cert_error(e):
+                    raise
+    if (config.get("alert") or {}).get("ssl_insecure"):
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
+    raise urllib.error.URLError(
+        f"ใบรับรอง HTTPS ของ {host} ตรวจไม่ผ่าน ({getattr(first, 'reason', first)}) · วิธีแก้: "
+        f"เปิด https://{host} ด้วย Edge/Chrome บนเครื่องนี้ 1 ครั้ง แล้วลองใหม่ หรือวางไฟล์ใบรับรอง (.cer/.crt/.pem) "
+        f"ไว้ในโฟลเดอร์ certs หรือติ๊ก 'ไม่ตรวจใบรับรอง HTTPS' ในหน้าแจ้งเตือน")
 
 
 STATE_ICON = {"red": "🔴", "yellow": "🟡", "green": "✅"}
@@ -676,16 +802,17 @@ def alert_public():
             "on_yellow": a["on_yellow"], "on_red": a["on_red"], "on_recovery": a["on_recovery"],
             "confirm_checks": a["confirm_checks"], "repeat_min": a["repeat_min"], "url": a["url"],
             "notify_enabled": a["notify_enabled"], "notify_client_key": mask_key(a["notify_client_key"]),
-            "notify_secret_set": bool(a["notify_secret_key"]), "notify_url": a["notify_url"],
-            "cam": {"notify": camalert_cfg()["notify"], "public_base": camalert_cfg()["public_base"],
+            "notify_secret_set": bool(a["notify_secret_key"]), "notify_url": a["notify_url"], "ssl_insecure": a["ssl_insecure"],
+            "cam": {"notify": camalert_cfg()["notify"], "alert": camalert_cfg()["alert"], "public_base": camalert_cfg()["public_base"],
                     "tg_enabled": camalert_cfg()["tg_enabled"], "tg_chat": camalert_cfg()["tg_chat"],
-                    "tg_token": mask_key(camalert_cfg()["tg_token"])},
+                    "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"],
+                    "tunnel_state": tunnel_public()},
             "log": alert_log[:20]}
 
 
 def alert_update(d):
     a = alert_cfg()
-    for k in ("enabled", "on_yellow", "on_red", "on_recovery", "notify_enabled"):
+    for k in ("enabled", "on_yellow", "on_red", "on_recovery", "notify_enabled", "ssl_insecure"):
         if k in d:
             a[k] = bool(d[k])
     for k, lo, hi in (("confirm_checks", 1, 20), ("repeat_min", 0, 1440)):
@@ -705,7 +832,7 @@ def alert_update(d):
         ca = dict(CAMALERT_DEFAULTS)
         ca.update(a.get("cam") or {})
         x = d["cam"]
-        for k in ("notify", "tg_enabled"):
+        for k in ("notify", "alert", "tunnel", "tg_enabled"):
             if k in x:
                 ca[k] = bool(x[k])
         if "public_base" in x:
@@ -797,7 +924,7 @@ def ewl_req(a, method, path, body=None, params=None, signed=False, base=None):
     headers["Authorization"] = ("Sign " + ewl_sign(data or b"", a["app_secret"])) if signed else ("Bearer " + a.get("at", ""))
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with https_open(req, timeout=20) as r:
             return json.loads(r.read().decode("utf-8", "ignore") or "{}")
     except urllib.error.HTTPError as e:
         try:
@@ -1104,7 +1231,7 @@ CAM_BRANDS = {
 }
 CAM_DETECT_DEFAULTS = {"enabled": False, "kind": "person", "cooldown_min": 5, "start": "", "end": "",
                        "location": "", "message": "🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}
-CAMALERT_DEFAULTS = {"notify": True, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
+CAMALERT_DEFAULTS = {"notify": True, "alert": False, "tunnel": False, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
 cam_cache = {}        # hid -> {"img": bytes, "t": time, "err": str}
 cam_onvif = {}        # hid -> {"media": url, "events": url, "snap": url, "profile": token, "t": time}
 cam_last_alert = {}   # hid -> time of last people alert (cooldown)
@@ -1112,6 +1239,8 @@ cam_threads = {}      # hid -> {"stop": Event, "sig": str}
 cam_public = {}       # token -> (jpeg bytes, expires)  photos for LINE image messages, memory only
 cam_sem = threading.Semaphore(8)
 cam_events = []       # recent detections (no pictures kept)
+cam_raw = {}          # hid -> last raw events from the camera (diagnostics, memory only)
+cam_lastdet = {}      # hid -> {"t", "why"}  what happened with the last detection
 
 
 def cam_hosts():
@@ -1293,7 +1422,8 @@ def cam_public_view(h):
     """Camera settings for the browser: never the password."""
     c = cam_cfg(h)
     return {"brand": c["brand"], "port": c["port"], "path": c["path"], "user": c["user"],
-            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved"))}
+            "pass_set": bool(c["pass"]), "detect": c["detect"], "resolved": bool(c.get("resolved")),
+            "push": c.get("push", "")}
 
 
 def cam_update(h, d):
@@ -1320,7 +1450,7 @@ def cam_update(h, d):
         x = d["detect"]
         if "enabled" in x:
             det["enabled"] = bool(x["enabled"])
-        if x.get("kind") in ("person", "any"):
+        if x.get("kind") in ("person", "any", "all"):
             det["kind"] = x["kind"]
         if "cooldown_min" in x:
             try:
@@ -1336,6 +1466,8 @@ def cam_update(h, d):
         if "message" in x:
             det["message"] = str(x["message"] or "")[:300] or CAM_DETECT_DEFAULTS["message"]
         c["detect"] = det
+    if not c.get("push"):
+        c["push"] = secrets.token_urlsafe(12)
     h["cam"] = c
     cam_cache.pop(h["id"], None)
     cam_onvif.pop(h["id"], None)
@@ -1372,14 +1504,14 @@ def _in_window(det):
     return s <= now < e if s <= e else (now >= s or now < e)     # e.g. 18:00-06:00 crosses midnight
 
 
-def parse_events(root, kind):
-    """Return list of topic strings that mean 'someone was detected' in a PullMessages response."""
-    hits = []
+def event_messages(root):
+    """All NotificationMessages in a PullMessages response as (topic, data items, active)."""
+    out = []
     if root is None:
-        return hits
+        return out
     for msg in root.iter("{%s}NotificationMessage" % NS["wsnt"]):
         topic_el = msg.find("wsnt:Topic", NS)
-        topic = (topic_el.text or "") if topic_el is not None else ""
+        topic = (topic_el.text or "").strip() if topic_el is not None else ""
         items, data = {}, {}
         for part in msg.iter():
             tag = part.tag.split("}")[-1]
@@ -1390,10 +1522,30 @@ def parse_events(root, kind):
                         if tag == "Data":
                             data[it.get("Name")] = it.get("Value") or ""
         active = any(v.lower() in TRUE_VALUES for v in data.values()) if data else True
-        text = topic + " " + " ".join(data.keys())
-        if active and (PERSON_RE.search(text) or (kind == "any" and MOTION_RE.search(text))):
-            hits.append(topic or ",".join(items))
-    return hits
+        out.append((topic or ",".join(items), data, active))
+    return out
+
+
+def event_matches(topic, data, active, kind):
+    if not active:
+        return False
+    if kind == "all":
+        return True
+    text = topic + " " + " ".join(data.keys())
+    return bool(PERSON_RE.search(text) or (kind == "any" and MOTION_RE.search(text)))
+
+
+def parse_events(root, kind):
+    """Return list of topic strings that mean 'someone was detected' in a PullMessages response."""
+    return [t for t, d, a in event_messages(root) if event_matches(t, d, a, kind)]
+
+
+def cam_raw_add(hid, topic, detail, active, matched):
+    with lock:
+        buf = cam_raw.setdefault(hid, [])
+        buf.insert(0, {"t": time.time(), "topic": str(topic)[-120:], "data": str(detail)[:160],
+                       "active": bool(active), "match": bool(matched)})
+        del buf[40:]
 
 
 def cam_on_detect(hid, topic):
@@ -1404,40 +1556,88 @@ def cam_on_detect(hid, topic):
     det = c["detect"]
     now = time.time()
     if not _in_window(det):
+        cam_lastdet[hid] = {"t": now, "why": f"ตรวจพบ แต่ไม่ส่ง: อยู่นอกช่วงเวลาที่ตั้ง ({det['start']}–{det['end']})"}
         return
-    if now - cam_last_alert.get(hid, 0) < det["cooldown_min"] * 60:
+    wait = det["cooldown_min"] * 60 - (now - cam_last_alert.get(hid, 0))
+    if wait > 0:
+        cam_lastdet[hid] = {"t": now, "why": f"ตรวจพบ แต่ไม่ส่ง: รอระยะส่งซ้ำอีก {int(wait // 60)} นาที {int(wait % 60)} วินาที"}
         return
     cam_last_alert[hid] = now
     msg = det["message"].replace("{camera}", h.get("name", "")).replace("{time}", time.strftime("%H:%M:%S")) \
                         .replace("{date}", time.strftime("%d/%m/%Y")).replace("{group}", g.get("name", "")) \
                         .replace("{location}", det.get("location") or h.get("note") or h.get("name", ""))
+    ev = {"t": now, "hid": hid, "name": h.get("name", ""), "topic": topic[-80:], "send": "กำลังส่ง…"}
     with lock:
-        cam_events.insert(0, {"t": now, "hid": hid, "name": h.get("name", ""), "topic": topic[-80:]})
+        cam_events.insert(0, ev)
         del cam_events[100:]
+    cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ กำลังส่งแจ้งเตือน…"}
     add_event("yellow", f"📷 {h.get('name', '')}: ตรวจพบคน")
     img, _ = cam_fetch(hid, h, max_age=0.5)
-    threading.Thread(target=cam_send_alert, args=(h.get("name", ""), msg, img), daemon=True).start()
+
+    def run():
+        res = cam_send_alert(h.get("name", ""), msg, img)
+        ev["send"] = res
+        cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ → " + res}
+    threading.Thread(target=run, daemon=True).start()
+
+
+def cam_channels_text():
+    """Empty string when at least one channel can send, else the reason in Thai."""
+    a, ca = alert_cfg(), camalert_cfg()
+    if ca["notify"] and a["notify_client_key"] and a["notify_secret_key"]:
+        return ""
+    if ca["alert"] and a["client_key"] and a["secret_key"] and any(valid_cid(r.get("cid", "")) for r in a["recipients"]):
+        return ""
+    if ca["tg_enabled"] and ca["tg_token"] and ca["tg_chat"]:
+        return ""
+    why = []
+    if ca["notify"] and not a["notify_client_key"]:
+        why.append("ติ๊ก MOPH Notify ไว้แต่ยังไม่ได้ใส่คีย์ MOPH Notify")
+    if ca["alert"] and not a["client_key"]:
+        why.append("ติ๊ก MOPH Alert ไว้แต่ยังไม่ได้ใส่ Client ID/Secret")
+    if ca["tg_enabled"] and not (ca["tg_token"] and ca["tg_chat"]):
+        why.append("Telegram ยังไม่ครบ (Token/Chat ID)")
+    return "ยังไม่ได้ตั้งช่องทางส่งของกล้อง" + (f" ({'; '.join(why)})" if why else "") + \
+        " → ไปที่ 🔔 แจ้งเตือน > กล่อง 📷 แจ้งเตือนจากกล้อง"
 
 
 def cam_send_alert(name, msg, img):
+    """Send a camera alert on every channel that is set up. Returns a short Thai result line."""
     a = alert_cfg()
     ca = camalert_cfg()
+    out = []
+    none = cam_channels_text()
+    if none:
+        log_alert(False, f"[กล้อง] {name}: {msg[:80]}", none)
+        return "❌ " + none
     if ca["notify"] and a["notify_client_key"]:
         msgs = [{"type": "text", "text": msg}]
-        if img and ca["public_base"].startswith("https://"):
+        pic = ""
+        base = ca["public_base"] if ca["public_base"].startswith("https://") else \
+            (tunnel["url"] if ca["tunnel"] and tunnel["url"] else "")
+        if img and base:
             tok = secrets.token_urlsafe(24)
             cam_public[tok] = (img, time.time() + 86400)
-            url = ca["public_base"].rstrip("/") + f"/pub/snap/{tok}.jpg"
+            url = base.rstrip("/") + f"/pub/snap/{tok}.jpg"
             msgs.append({"type": "image", "originalContentUrl": url, "previewImageUrl": url})
-        body = {"messages": msgs}
+            pic = " +รูป"
+        elif img:
+            pic = " (ไม่มีรูป: " + (tunnel["msg"] if ca["tunnel"] else "ยังไม่ได้เปิด Cloudflare Tunnel หรือใส่ที่อยู่ HTTPS") + ")"
         ok, detail = moph_post(a.get("notify_url") or NOTIFY_URL, a["notify_client_key"], a["notify_secret_key"],
-                               body, "MOPH Notify")
+                               {"messages": msgs}, "MOPH Notify")
         log_alert(ok, f"[กล้อง→Notify] {name}: {msg[:80]}", detail)
+        out.append(("✅ LINE (MOPH Notify)" + pic) if ok else f"❌ MOPH Notify: {detail}")
+    if ca["alert"] and a["client_key"]:
+        ok, detail = moph_send("📷 " + name, [msg], a)
+        log_alert(ok, f"[กล้อง→Alert] {name}: {msg[:80]}", detail)
+        out.append("✅ หมอพร้อม (MOPH Alert)" if ok else f"❌ MOPH Alert: {detail}")
     if ca["tg_enabled"] and ca["tg_token"] and ca["tg_chat"]:
         ok, detail = telegram_send(ca["tg_token"], ca["tg_chat"], msg, img, ca.get("tg_base") or "https://api.telegram.org")
         log_alert(ok, f"[กล้อง→Telegram] {name}: {msg[:80]}", detail)
+        out.append(("✅ Telegram" + (" +รูป" if img else "")) if ok else f"❌ Telegram: {detail}")
     for k in [k for k, (_, exp) in cam_public.items() if exp < time.time()]:
         cam_public.pop(k, None)
+    return " · ".join(out)
 
 
 def telegram_send(token, chat, text, img=None, base="https://api.telegram.org"):
@@ -1457,7 +1657,7 @@ def telegram_send(token, chat, text, img=None, base="https://api.telegram.org"):
             req = urllib.request.Request(f"{base}/bot{token}/sendMessage", method="POST",
                                          data=json.dumps({"chat_id": chat, "text": text}).encode(),
                                          headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with https_open(req, timeout=20) as r:
             res = json.loads(r.read() or b"{}")
         return bool(res.get("ok")), "200 OK" if res.get("ok") else str(res.get("description", ""))[:120]
     except urllib.error.HTTPError as e:
@@ -1493,6 +1693,7 @@ def cam_event_worker(hid, stop):
             back *= 2
             continue
         cam_cache.setdefault(hid, {})["evt_err"] = ""
+        cam_raw_add(hid, "— เชื่อมต่อรับเหตุการณ์จากกล้องสำเร็จ (ONVIF PullPoint) —", "", False, False)
         back = 10
         hdr = f'<wsa:To s:mustUnderstand="1">{xesc(addr)}</wsa:To>'
         renewed = time.time()
@@ -1507,10 +1708,15 @@ def cam_event_worker(hid, stop):
                 stop.wait(2)
                 continue
             fails = 0
-            if c["detect"]["enabled"]:
-                for topic in parse_events(res, c["detect"]["kind"]):
-                    cam_on_detect(hid, topic)
-                    break
+            hit = None
+            for topic, data, active in event_messages(res):
+                m = event_matches(topic, data, active, c["detect"]["kind"])
+                cam_raw_add(hid, topic, ", ".join(f"{k}={v}" for k, v in data.items()), active, m)
+                if m and hit is None:
+                    hit = topic
+            cam_cache.setdefault(hid, {})["evt_ok"] = time.time()
+            if hit and c["detect"]["enabled"]:
+                cam_on_detect(hid, hit)
             if time.time() - renewed > 300:
                 onvif_call(addr, c["user"], c["pass"],
                            '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT10M</TerminationTime></Renew>', hdr)
@@ -1538,6 +1744,123 @@ def cam_detect_loop():
                 cam_threads[hid] = {"stop": ev, "sig": sig}
                 threading.Thread(target=cam_event_worker, args=(hid, ev), daemon=True).start()
         time.sleep(10)
+
+
+# ---- photos for LINE: LINE only shows pictures from a public HTTPS link.
+# Without a hospital domain we use a Cloudflare quick tunnel (cloudflared, free, no account).
+# The tunnel points ONLY at a tiny second web server on 127.0.0.1 that serves /pub/snap/<random>.jpg
+# (pictures that were just sent, kept 24 h in memory) - the monitor itself is never exposed to the internet.
+SNAP_PORT = 8099
+tunnel = {"url": "", "state": "off", "msg": "ปิดอยู่", "proc": None}
+CLOUDFLARED_URL = ("https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+                   if IS_WINDOWS else
+                   "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64")
+
+
+def cloudflared_path():
+    import shutil
+    name = "cloudflared.exe" if IS_WINDOWS else "cloudflared"
+    for p in (os.path.join(BASE_DIR, "tools", name), os.path.join(BASE_DIR, name)):
+        if os.path.isfile(p):
+            return p
+    return shutil.which("cloudflared") or ""
+
+
+def tunnel_public():
+    return {"state": tunnel["state"], "url": tunnel["url"], "msg": tunnel["msg"], "have_bin": bool(cloudflared_path())}
+
+
+def cloudflared_download():
+    """Download the official cloudflared from Cloudflare's GitHub releases into tools/ (only when the person clicks)."""
+    os.makedirs(os.path.join(BASE_DIR, "tools"), exist_ok=True)
+    dst = os.path.join(BASE_DIR, "tools", "cloudflared.exe" if IS_WINDOWS else "cloudflared")
+    try:
+        req = urllib.request.Request(CLOUDFLARED_URL, headers={"User-Agent": "topology-monitor"})
+        with https_open(req, timeout=180) as r:
+            data = r.read()
+        if len(data) < 1_000_000:
+            return False, "ไฟล์ที่ได้มาเล็กผิดปกติ ลองใหม่อีกครั้ง"
+        with open(dst + ".part", "wb") as f:
+            f.write(data)
+        os.replace(dst + ".part", dst)
+        if not IS_WINDOWS:
+            os.chmod(dst, 0o755)
+        return True, f"ดาวน์โหลด cloudflared แล้ว ({len(data) // 1048576} MB)"
+    except Exception as e:
+        return False, f"ดาวน์โหลดไม่ได้: {getattr(e, 'reason', e)}"
+
+
+class SnapOnly(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        m = re.fullmatch(r"/pub/snap/([A-Za-z0-9_-]{20,64})\.jpg", urlparse(self.path).path)
+        item = cam_public.get(m.group(1)) if m else None
+        if not item or item[1] < time.time():
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(item[0])))
+        self.end_headers()
+        self.wfile.write(item[0])
+
+    do_HEAD = do_GET
+
+
+def tunnel_loop():
+    srv = None
+    while True:
+        want = camalert_cfg()["tunnel"]
+        p = tunnel["proc"]
+        if not want:
+            if p and p.poll() is None:
+                p.terminate()
+            tunnel.update(proc=None, url="", state="off", msg="ปิดอยู่")
+            time.sleep(5)
+            continue
+        if srv is None:
+            try:
+                srv = ThreadingHTTPServer(("127.0.0.1", SNAP_PORT), SnapOnly)
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+            except OSError as e:
+                tunnel.update(state="error", msg=f"เปิดพอร์ต {SNAP_PORT} ไม่ได้: {e}")
+                time.sleep(30)
+                continue
+        if p and p.poll() is None:
+            time.sleep(5)
+            continue
+        exe = cloudflared_path()
+        if not exe:
+            tunnel.update(state="error", url="", msg="ยังไม่มีโปรแกรม cloudflared (กดปุ่มดาวน์โหลด)")
+            time.sleep(10)
+            continue
+        tunnel.update(state="starting", url="", msg="กำลังเปิด Tunnel…")
+        try:
+            kw = {"creationflags": 0x08000000} if IS_WINDOWS else {}
+            p = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{SNAP_PORT}"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
+        except Exception as e:
+            tunnel.update(state="error", msg=f"เปิด cloudflared ไม่ได้: {e}")
+            time.sleep(30)
+            continue
+        tunnel["proc"] = p
+
+        def reader(proc):
+            for raw in proc.stderr:
+                line = raw.decode("utf-8", "ignore")
+                m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+                if m and tunnel["proc"] is proc:
+                    tunnel.update(url=m.group(0), state="on", msg="พร้อมส่งรูป")
+                    print(f"  [Tunnel] รูปสำหรับ LINE ใช้ {m.group(0)}")
+            if tunnel["proc"] is proc:
+                tunnel.update(url="", state="error", msg="Tunnel หยุดทำงาน กำลังเปิดใหม่…")
+        threading.Thread(target=reader, args=(p,), daemon=True).start()
+        time.sleep(5)
+
 
 
 # ----------------------------------------------------------------- checks ---
@@ -2105,10 +2428,50 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def cam_hook(self, path):
+        """Camera 'HTTP Notification' push: http://<this PC>:8080/hook/cam/<secret>  (no login, secret per camera)."""
+        m = re.fullmatch(r"/hook/cam/([A-Za-z0-9_-]{8,40})/?", path)
+        if not m or LOCKED:
+            return False
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(n, 65536)) if n > 0 else b""
+        except Exception:
+            body = b""
+        hid = None
+        with lock:
+            for g, h in cam_hosts():
+                if (h.get("cam") or {}).get("push") and hmac.compare_digest(h["cam"]["push"], m.group(1)):
+                    hid = h["id"]
+        if hid:
+            text = body.decode("utf-8", "ignore")
+            low = text.lower()
+            c = None
+            with lock:
+                _, h = find_host(hid)
+                c = cam_cfg(h)
+            kind = c["detect"]["kind"]
+            # most cameras only push what you ticked in the camera's own Linkage page, so a push counts as a
+            # detection; if the body says plainly it is a motion-only alarm and we want people only, skip it
+            motion_only = MOTION_RE.search(low) and not PERSON_RE.search(low)
+            match = c["detect"]["enabled"] and not (kind == "person" and motion_only and "human" not in low)
+            cam_raw_add(hid, "HTTP Notification จากกล้อง", re.sub(r"\s+", " ", text)[:160], True, match)
+            if match:
+                threading.Thread(target=cam_on_detect, args=(hid, "http-push"), daemon=True).start()
+        self.send_response(200 if hid else 404)
+        self.send_header("Content-Type", "application/json")
+        out = b'{"ResponseCode":0,"ok":true}' if hid else b'{"ok":false}'
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+        return True
+
     # ---- GET
     def do_GET(self):
         u = urlparse(self.path)
         path = u.path
+        if path.startswith("/hook/") and self.cam_hook(path):
+            return
         if path == "/login":
             return self.send_static("login.html")
         m = re.fullmatch(r"/pub/snap/([A-Za-z0-9_-]{20,64})\.jpg", path)
@@ -2200,14 +2563,34 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(img)
             return
+        m = re.fullmatch(r"/api/cam/([0-9a-f]{8})/events", path)
+        if m:
+            hid = m.group(1)
+            with lock:
+                g, h = find_host(hid)
+                if not h or h.get("os") != "camera":
+                    return self.send_json({"error": "not found"}, 404)
+                if not (h.get("cam") or {}).get("push"):
+                    h.setdefault("cam", {})["push"] = secrets.token_urlsafe(12)
+                    save_config()
+                c = cam_cfg(h)
+                cc = cam_cache.get(hid) or {}
+                return self.send_json({
+                    "enabled": c["detect"]["enabled"], "kind": c["detect"]["kind"],
+                    "running": hid in cam_threads, "evt_err": cc.get("evt_err", ""), "evt_ok": cc.get("evt_ok", 0),
+                    "in_window": _in_window(c["detect"]), "start": c["detect"]["start"], "end": c["detect"]["end"],
+                    "channels": cam_channels_text(), "last": cam_lastdet.get(hid),
+                    "raw": cam_raw.get(hid, [])[:40], "push": c.get("push", ""), "now": time.time()})
         if path == "/api/cam":
             with lock:
                 cams = [{"id": h["id"], "name": h.get("name", ""), "ip": h.get("ip", ""), "group": g.get("name", ""),
                          "gid": g["id"], "note": h.get("note", ""), "state": (status.get(h["id"]) or {}).get("state", "pending"),
                          "detect": cam_cfg(h)["detect"]["enabled"],
                          "err": (cam_cache.get(h["id"]) or {}).get("err", ""),
-                         "evt_err": (cam_cache.get(h["id"]) or {}).get("evt_err", "")} for g, h in cam_hosts()]
-                return self.send_json({"cams": cams, "events": cam_events[:30], "title": config["settings"].get("title", "")})
+                         "evt_err": (cam_cache.get(h["id"]) or {}).get("evt_err", ""),
+                         "last": cam_lastdet.get(h["id"])} for g, h in cam_hosts()]
+                return self.send_json({"cams": cams, "events": cam_events[:30], "channels": cam_channels_text(),
+                                       "title": config["settings"].get("title", "")})
         if path == "/api/state":
             with lock:
                 s = dict(config["settings"])
@@ -2236,9 +2619,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- POST / PUT / DELETE
     def do_POST(self):
+        if self.path.startswith("/hook/") and self.cam_hook(urlparse(self.path).path):
+            return
         self.mutate("POST")
 
     def do_PUT(self):
+        if self.path.startswith("/hook/") and self.cam_hook(urlparse(self.path).path):
+            return
         self.mutate("PUT")
 
     def do_DELETE(self):
@@ -2256,6 +2643,9 @@ class Handler(BaseHTTPRequestHandler):
             data = self.body() if method != "DELETE" else {}
         except Exception:
             return self.send_json({"error": "bad json"}, 400)
+        if parts[1:] == ["tunnel", "download"] and method == "POST":
+            ok, msg = cloudflared_download()
+            return self.send_json({"ok": ok, "detail": msg})
         if parts[1:3] in (["env", "login"], ["env", "control"]) and method == "POST":
             # these talk to the eWeLink cloud: run them outside the lock so checks keep running
             return self.send_json(self.route(method, parts[1:], data))
@@ -2285,10 +2675,11 @@ class Handler(BaseHTTPRequestHandler):
                     break
             ca = camalert_cfg()
             a = alert_cfg()
-            if not ((ca["notify"] and a["notify_client_key"]) or (ca["tg_enabled"] and ca["tg_token"])):
-                return self.send_json({"ok": False, "detail": "ยังไม่ได้เปิดช่องทางส่ง (MOPH Notify หรือ Telegram)"})
-            cam_send_alert(name, f"📷 ทดสอบแจ้งเตือนจากกล้อง {name} เวลา {time.strftime('%H:%M:%S')}", img)
-            return self.send_json({"ok": True, "detail": "ส่งแล้ว ดูผลในประวัติการส่ง"})
+            none = cam_channels_text()
+            if none:
+                return self.send_json({"ok": False, "detail": none})
+            res = cam_send_alert(name, f"📷 ทดสอบแจ้งเตือนจากกล้อง {name} เวลา {time.strftime('%H:%M:%S')}", img)
+            return self.send_json({"ok": "❌" not in res, "detail": res})
         trigger.set()   # re-check right away
         return self.send_json(res)
 
@@ -2435,6 +2826,7 @@ def start_threads():
     threading.Thread(target=monitor_loop, daemon=True).start()
     threading.Thread(target=ewl_loop, daemon=True).start()
     threading.Thread(target=cam_detect_loop, daemon=True).start()
+    threading.Thread(target=tunnel_loop, daemon=True).start()
 
 
 def serve_locked(a):
