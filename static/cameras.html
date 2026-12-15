@@ -139,7 +139,7 @@ function updateTile(c){
   t.el.querySelector(".dot").className = "dot " + c.state;
   t.el.querySelector(".nm").textContent = c.name;
   t.el.querySelector(".sub").textContent = c.note || c.ip;
-  t.el.querySelector(".det").textContent = c.detect ? (c.evt_err ? "⚠ ตรวจจับไม่ได้" : "🚶 ตรวจจับ") : "";
+  t.el.querySelector(".det").textContent = c.detect ? (c.evt_err ? "⚠ ตรวจจับไม่ได้ (ชี้ดูสาเหตุ)" : "🚶 ตรวจจับ") : "";
   t.el.querySelector(".det").title = c.evt_err || (c.last ? new Date(c.last.t*1000).toLocaleTimeString("th-TH",{hour12:false}) + " " + c.last.why : "");
 }
 let inflight = 0;

@@ -341,7 +341,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
 </main>
 
 <!-- host modal -->
-<div id="credit">Server Topology Monitor · <b>พัฒนาโดย LOTTO7G</b></div>
+<div id="credit">Server Topology Monitor <span id="ver"></span> · <b>พัฒนาโดย LOTTO7G</b></div>
 <div class="backdrop" id="hostModal"><div class="modal">
   <h2 id="hmTitle">เพิ่มเครื่อง</h2>
   <div class="oscards" id="osCards"></div>
@@ -590,7 +590,7 @@ function toast(t){ const e=$("toast"); e.textContent=t; e.style.display="block";
 async function refresh(){
   try{
     const r = await fetch("/api/state", {cache:"no-store"});
-    S = await r.json();
+    S = await r.json(); if (S.version) $("ver").textContent = "v" + S.version;
     render();
   }catch(e){ $("lastcheck").textContent = "⚠ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"; }
 }

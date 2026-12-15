@@ -35,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_VERSION = "1.9.0"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -1403,14 +1404,48 @@ def onvif_call(url, user, pw, body, extra_header="", timeout=8):
                                  headers={"Content-Type": "application/soap+xml; charset=utf-8"})
     try:
         with _opener(user, pw, url).open(req, timeout=timeout) as r:
+            onvif_err.pop(url, None)
             return ET.fromstring(r.read())
     except urllib.error.HTTPError as e:
         try:
-            return ET.fromstring(e.read())
+            root = ET.fromstring(e.read())
+            onvif_err[url] = _fault_text(root) or f"HTTP {e.code}"
+            return root
         except Exception:
+            onvif_err[url] = f"HTTP {e.code}"
             return None
-    except Exception:
+    except Exception as e:
+        onvif_err[url] = f"ติดต่อกล้องไม่ได้ ({getattr(e, 'reason', e)})"
         return None
+
+
+onvif_err = {}     # url -> last error text (for the camera diagnostic)
+
+
+def _fault_text(root):
+    """Text of a SOAP Fault (Code/Subcode/Reason), or ''."""
+    if root is None:
+        return ""
+    parts = []
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag in ("Value", "Text", "Reason") and el.text and el.text.strip():
+            parts.append(el.text.strip().split(":")[-1])
+    return " / ".join(dict.fromkeys(parts))[:160] if any(el.tag.endswith("Fault") for el in root.iter()) else ""
+
+
+def evt_reason(url, base):
+    """Thai explanation for a failed ONVIF event step, with what to do."""
+    e = onvif_err.get(url, "")
+    if re.search(r"NotAuthorized|Sender|401|auth", e, re.I):
+        return (f"{base}: กล้องไม่ยอมรับชื่อผู้ใช้/รหัส ONVIF ({e}) · ตรวจรหัสในโปรแกรมให้ตรงกับผู้ใช้ ONVIF ในกล้อง "
+                "และตั้งเวลากล้องให้ตรงกับเครื่องนี้ (System › Date and Time › ซิงก์กับ NTP หรือกับคอมพิวเตอร์) เพราะ ONVIF จะไม่ยอมถ้าเวลาต่างกันมาก")
+    if re.search(r"MaxPullPoints|ResourceUnknown|limit|Subscri|Unable", e, re.I):
+        return (f"{base}: กล้องมีการสมัครรับเหตุการณ์ค้างอยู่เต็มแล้ว ({e}) · เกิดได้หลังปิด-เปิดโปรแกรมหลายครั้ง "
+                "รอ 3-10 นาทีจะว่างเอง หรือรีสตาร์ทกล้อง โปรแกรมจะลองใหม่ให้อัตโนมัติ")
+    if e.startswith("ติดต่อกล้องไม่ได้"):
+        return f"{base}: {e} · ตรวจว่ากล้องเปิดอยู่และ HTTP Port ถูกต้อง"
+    return f"{base}{': ' + e if e else ''} · โปรแกรมจะลองใหม่อัตโนมัติ ถ้าไม่หายให้รีสตาร์ทกล้อง หรือใช้ทางสำรอง HTTP Notification"
 
 
 def _find(root, path):
@@ -1883,18 +1918,22 @@ def cam_event_worker(hid, stop):
         c = cam_cfg(h)
         info = onvif_discover(hid, h.get("ip", ""), c["port"], c["user"], c["pass"], force=True)
         if not info or not info.get("events"):
-            cam_cache.setdefault(hid, {})["evt_err"] = "กล้องไม่รองรับ ONVIF Events หรือรหัสไม่ถูกต้อง"
-            stop.wait(min(back, 300))
-            back *= 2
+            dev = _base(h.get("ip", ""), c["port"]) + "/onvif/device_service"
+            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(dev, "เชื่อม ONVIF ไม่ได้") if onvif_err.get(dev) \
+                else "กล้องไม่มี ONVIF Events (เปิด ONVIF ในกล้องหรือยัง) · ใช้ทางสำรอง HTTP Notification ได้"
+            stop.wait(min(back, 120))
+            back = min(back * 2, 120)
             continue
         r = onvif_call(info["events"], c["user"], c["pass"],
                        '<CreatePullPointSubscription xmlns="http://www.onvif.org/ver10/events/wsdl">'
-                       '<InitialTerminationTime>PT10M</InitialTerminationTime></CreatePullPointSubscription>')
+                       '<InitialTerminationTime>PT3M</InitialTerminationTime></CreatePullPointSubscription>')
         addr = _find(r, ".//tev:SubscriptionReference/wsa:Address") if r is not None else ""
         if not addr:
-            cam_cache.setdefault(hid, {})["evt_err"] = "สมัครรับเหตุการณ์จากกล้องไม่สำเร็จ"
-            stop.wait(min(back, 300))
-            back *= 2
+            if r is not None and not onvif_err.get(info["events"]):
+                onvif_err[info["events"]] = _fault_text(r)
+            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(info["events"], "สมัครรับเหตุการณ์จากกล้องไม่สำเร็จ")
+            stop.wait(min(back, 120))
+            back = min(back * 2, 120)
             continue
         cam_cache.setdefault(hid, {})["evt_err"] = ""
         cam_raw_add(hid, "— เชื่อมต่อรับเหตุการณ์จากกล้องสำเร็จ (ONVIF PullPoint) —", "", False, False)
@@ -1921,10 +1960,12 @@ def cam_event_worker(hid, stop):
             cam_cache.setdefault(hid, {})["evt_ok"] = time.time()
             if hit and c["detect"]["enabled"]:
                 cam_on_detect(hid, hit)
-            if time.time() - renewed > 300:
+            if time.time() - renewed > 60:      # short lease (3 min): a subscription left by a closed program ends fast
                 onvif_call(addr, c["user"], c["pass"],
-                           '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT10M</TerminationTime></Renew>', hdr)
+                           '<Renew xmlns="http://docs.oasis-open.org/wsn/b-2"><TerminationTime>PT3M</TerminationTime></Renew>', hdr)
                 renewed = time.time()
+        if fails >= 3:
+            cam_cache.setdefault(hid, {})["evt_err"] = evt_reason(addr, "การรับเหตุการณ์จากกล้องหลุด กำลังต่อใหม่")
         if addr:
             onvif_call(addr, c["user"], c["pass"], '<Unsubscribe xmlns="http://docs.oasis-open.org/wsn/b-2"/>', hdr, timeout=3)
 
@@ -2876,7 +2917,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "root": config["root"], "groups": public_groups(hide),
                                        "status": {k: v for k, v in status.items() if k not in hide},
                                        "events": [e for e in events if not any(n in e["text"] for n in hide_nm)][:60],
-                                       "env": ewl_cards(),
+                                       "env": ewl_cards(), "version": APP_VERSION,
                                        "now": time.time()})
         if path == "/":
             path = "/index.html"
@@ -3206,7 +3247,7 @@ def main():
         return
     start_threads()
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
-    print(f"Topology Monitor running: http://localhost:{a.port}  (config: {CONFIG_PATH})")
+    print(f"Topology Monitor v{APP_VERSION} running: http://localhost:{a.port}  (config: {CONFIG_PATH})")
     if not pin_is_set():
         print(f"ยังไม่ได้ตั้ง PIN: เปิด http://localhost:{a.port} บนเครื่องนี้เพื่อตั้ง PIN 6 หลัก")
     print("Press Ctrl+C to stop.")
