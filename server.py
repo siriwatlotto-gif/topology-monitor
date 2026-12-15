@@ -1621,22 +1621,25 @@ def cam_send_alert(name, msg, img):
         log_alert(False, f"[กล้อง] {name}: {msg[:80]}", none)
         return "❌ " + none
     if ca["notify"] and a["notify_client_key"]:
-        msgs = [{"type": "text", "text": msg}]
-        pic = ""
+        # text and picture go as two separate sends: if LINE refuses the picture, the text still arrives
+        nurl = a.get("notify_url") or NOTIFY_URL
+        ok, detail = moph_post(nurl, a["notify_client_key"], a["notify_secret_key"],
+                               {"messages": [{"type": "text", "text": msg}]}, "MOPH Notify")
+        log_alert(ok, f"[กล้อง→Notify ข้อความ] {name}: {msg[:80]}", detail)
+        out.append("✅ LINE ข้อความ (MOPH Notify)" if ok else f"❌ MOPH Notify: {detail}")
         base = ca["public_base"] if ca["public_base"].startswith("https://") else \
             (tunnel["url"] if ca["tunnel"] and tunnel["url"] else "")
         if img and base:
             tok = secrets.token_urlsafe(24)
             cam_public[tok] = (img, time.time() + 86400)
             url = base.rstrip("/") + f"/pub/snap/{tok}.jpg"
-            msgs.append({"type": "image", "originalContentUrl": url, "previewImageUrl": url})
-            pic = " +รูป"
+            ok2, detail2 = moph_post(nurl, a["notify_client_key"], a["notify_secret_key"],
+                                     {"messages": [{"type": "image", "originalContentUrl": url, "previewImageUrl": url}]},
+                                     "MOPH Notify")
+            log_alert(ok2, f"[กล้อง→Notify รูป] {name}: {url}", detail2)
+            out.append("✅ รูป" if ok2 else f"❌ รูป: {detail2}")
         elif img:
-            pic = " (ไม่มีรูป: " + (tunnel["msg"] if ca["tunnel"] else "ยังไม่ได้เปิด Cloudflare Tunnel หรือใส่ที่อยู่ HTTPS") + ")"
-        ok, detail = moph_post(a.get("notify_url") or NOTIFY_URL, a["notify_client_key"], a["notify_secret_key"],
-                               {"messages": msgs}, "MOPH Notify")
-        log_alert(ok, f"[กล้อง→Notify{pic or ' ไม่มีรูป'}] {name}: {msg[:80]}", detail)
-        out.append(("✅ LINE (MOPH Notify)" + pic) if ok else f"❌ MOPH Notify: {detail}")
+            out.append("(ไม่มีรูป: " + (tunnel["msg"] if ca["tunnel"] else "ยังไม่ได้เปิด Cloudflare Tunnel หรือใส่ที่อยู่ HTTPS") + ")")
     if ca["alert"] and a["client_key"]:
         ok, detail = moph_send("📷 " + name, [msg], a)
         log_alert(ok, f"[กล้อง→Alert] {name}: {msg[:80]}", detail)
