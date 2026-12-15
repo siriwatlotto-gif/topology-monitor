@@ -502,7 +502,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
     <label class="chk"><input type="checkbox" id="cmNotify"> ส่งข้อความเข้า MOPH Notify (กลุ่ม LINE) ใช้คีย์ของ MOPH Notify ด้านบน</label>
     <label class="chk"><input type="checkbox" id="cmAlert"> ส่งเข้า หมอพร้อม (MOPH Alert) ถึงผู้รับตามเลขบัตรด้านบนด้วย (ข้อความอย่างเดียว)</label>
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmTun"> 🖼️ ส่งรูปเข้า LINE ด้วย Cloudflare Tunnel (ฟรี ไม่ต้องมีโดเมน ไม่ต้องสมัคร)</label>
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 0 26px"><span class="hint" id="tunState" style="margin:0"></span><select id="cmFmt" style="width:auto"><option value="flex">ส่งรูปแบบการ์ด (Flex) แนะนำ</option><option value="image">ส่งเป็นรูปเดี่ยว (image)</option></select><button class="btn" id="tunDl" style="display:none" onclick="tunDownload()">⬇️ ดาวน์โหลด cloudflared</button></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 0 26px"><span class="hint" id="tunState" style="margin:0"></span><select id="cmFmt" style="width:auto"><option value="flex">ส่งรูปแบบการ์ด (Flex) แนะนำ</option><option value="image">ส่งเป็นรูปเดี่ยว (image)</option></select><select id="cmShots" style="width:auto"><option value="3">ถ่าย 3 ช็อต (ช็อตละ 1 วินาที)</option><option value="1">ถ่าย 1 ช็อต</option></select><button class="btn" id="tunDl" style="display:none" onclick="tunDownload()">⬇️ ดาวน์โหลด cloudflared</button></div>
     <div class="hint" style="margin-left:26px">เปิดออกอินเทอร์เน็ตเฉพาะ "รูปที่เพิ่งส่ง" (ลิงก์สุ่ม หมดอายุ 24 ชม.) หน้า Monitor ไม่ถูกเปิดออกไป · ถ้ามีโดเมน HTTPS ของ รพ. อยู่แล้ว ใส่ช่องด้านล่างแทนได้</div>
     <div class="fg" style="grid-template-columns:1fr;margin-top:6px"><div><label>หรือ ที่อยู่ HTTPS สาธารณะของเครื่องนี้ (ไม่บังคับ)</label><input id="cmPub" placeholder="เช่น https://monitor.โรงพยาบาล.go.th"></div></div>
     <div class="hint">LINE รับรูปได้เฉพาะจากลิงก์ HTTPS ที่เปิดได้จากอินเทอร์เน็ต ถ้าไม่มีทั้งสองแบบ จะส่งเป็นข้อความอย่างเดียว ส่วน Telegram ส่งรูปได้ทันทีไม่ต้องมีลิงก์</div>
@@ -993,7 +993,7 @@ async function openAlert(){ if (VIEWER()) return viewOnly();
   $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
   $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
   const cm = ALERT.cam || {};
-  $("cmNotify").checked = cm.notify !== false; $("cmAlert").checked = !!cm.alert; $("cmTun").checked = !!cm.tunnel; $("cmFmt").value = cm.img_fmt || "flex"; tunShow(cm.tunnel_state, cm.tunnel); $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
+  $("cmNotify").checked = cm.notify !== false; $("cmAlert").checked = !!cm.alert; $("cmTun").checked = !!cm.tunnel; $("cmFmt").value = cm.img_fmt || "flex"; $("cmShots").value = String(cm.shots || 3); tunShow(cm.tunnel_state, cm.tunnel); $("cmPub").value = cm.public_base || ""; $("cmTg").checked = !!cm.tg_enabled;
   $("cmChat").value = cm.tg_chat || ""; $("cmTok").value = ""; $("cmTok").placeholder = cm.tg_token ? `ตั้งค่าแล้ว (${cm.tg_token})` : "จาก @BotFather";
   $("nHint").textContent = `ส่งไปที่ ${ALERT.notify_url} · ข้อความจะเข้ากลุ่ม LINE ที่ผูกไว้กับหน่วยบริการใน CMS MOPH Notify (ไม่ต้องใส่เลขบัตร)`;
   $("aRed").checked = ALERT.on_red; $("aYellow").checked = ALERT.on_yellow; $("aRecov").checked = ALERT.on_recovery;
@@ -1022,7 +1022,7 @@ async function saveAlert(silent){
   if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
   if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
   body.notify_enabled = $("nEnabled").checked; body.ssl_insecure = $("sslIns").checked; body.login_notify = $("lgNotify").checked; body.login_alert = $("lgAlert").checked;
-  body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, img_fmt:$("cmFmt").value, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
+  body.cam = {notify:$("cmNotify").checked, alert:$("cmAlert").checked, tunnel:$("cmTun").checked, img_fmt:$("cmFmt").value, shots:+$("cmShots").value, public_base:$("cmPub").value.trim(), tg_enabled:$("cmTg").checked, tg_chat:$("cmChat").value.trim()};
   if ($("cmTok").value.trim()) body.cam.tg_token = $("cmTok").value.trim();
   if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
   if ($("nSecret").value.trim()) body.notify_secret_key = $("nSecret").value.trim();

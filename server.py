@@ -872,7 +872,7 @@ def alert_public():
             "login_notify": a["login_notify"], "login_alert": a["login_alert"],
             "cam": {"notify": camalert_cfg()["notify"], "alert": camalert_cfg()["alert"], "public_base": camalert_cfg()["public_base"],
                     "tg_enabled": camalert_cfg()["tg_enabled"], "tg_chat": camalert_cfg()["tg_chat"],
-                    "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"], "img_fmt": camalert_cfg()["img_fmt"],
+                    "tg_token": mask_key(camalert_cfg()["tg_token"]), "tunnel": camalert_cfg()["tunnel"], "img_fmt": camalert_cfg()["img_fmt"], "shots": camalert_cfg()["shots"],
                     "tunnel_state": tunnel_public()},
             "log": alert_log[:20]}
 
@@ -905,6 +905,8 @@ def alert_update(d):
         if "public_base" in x:
             u = str(x["public_base"] or "").strip()
             ca["public_base"] = u[:200] if (u == "" or u.startswith("https://")) else ca["public_base"]
+        if x.get("shots") in (1, 3, "1", "3"):
+            ca["shots"] = int(x["shots"])
         if x.get("img_fmt") in ("flex", "image"):
             ca["img_fmt"] = x["img_fmt"]
         if "tg_chat" in x:
@@ -1300,7 +1302,7 @@ CAM_BRANDS = {
 }
 CAM_DETECT_DEFAULTS = {"enabled": False, "kind": "person", "cooldown_min": 5, "start": "", "end": "",
                        "location": "", "message": "🚶 พบคนเดินที่ {location} ({camera}) เวลา {time}"}
-CAMALERT_DEFAULTS = {"notify": True, "alert": False, "tunnel": False, "img_fmt": "flex", "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
+CAMALERT_DEFAULTS = {"notify": True, "alert": False, "tunnel": False, "img_fmt": "flex", "shots": 3, "public_base": "", "tg_enabled": False, "tg_token": "", "tg_chat": ""}
 cam_cache = {}        # hid -> {"img": bytes, "t": time, "err": str}
 cam_onvif = {}        # hid -> {"media": url, "events": url, "snap": url, "profile": token, "t": time}
 cam_last_alert = {}   # hid -> time of last people alert (cooldown)
@@ -1640,13 +1642,24 @@ def cam_on_detect(hid, topic):
         del cam_events[100:]
     cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ กำลังส่งแจ้งเตือน…"}
     add_event("yellow", f"📷 {h.get('name', '')}: ตรวจพบคน")
-    img, _ = cam_fetch(hid, h, max_age=0.5)
-
     def run():
-        res = cam_send_alert(h.get("name", ""), msg, img)
+        res = cam_send_alert(h.get("name", ""), msg, cam_burst(hid, h))
         ev["send"] = res
         cam_lastdet[hid] = {"t": now, "why": "ตรวจพบ → " + res}
     threading.Thread(target=run, daemon=True).start()
+
+
+def cam_burst(hid, h):
+    """1 or 3 pictures, 1 second apart (setting "shots"). Returns a list of JPEG bytes (may be empty)."""
+    n = 3 if camalert_cfg().get("shots", 3) == 3 else 1
+    out = []
+    for i in range(n):
+        if i:
+            time.sleep(1)
+        img, _ = cam_fetch(hid, h, max_age=0.2)
+        if img and (not out or img != out[-1]):
+            out.append(img)
+    return out
 
 
 def cam_channels_text():
@@ -1669,8 +1682,12 @@ def cam_channels_text():
         " → ไปที่ 🔔 แจ้งเตือน > กล่อง 📷 แจ้งเตือนจากกล้อง"
 
 
-def cam_send_alert(name, msg, img):
-    """Send a camera alert on every channel that is set up. Returns a short Thai result line."""
+def cam_send_alert(name, msg, imgs):
+    """Send a camera alert on every channel that is set up. imgs: list of JPEG (1-3). Returns a short Thai result line."""
+    if isinstance(imgs, (bytes, bytearray)):
+        imgs = [imgs]
+    imgs = [x for x in (imgs or []) if x][:3]
+    img = imgs[0] if imgs else None
     a = alert_cfg()
     ca = camalert_cfg()
     out = []
@@ -1688,21 +1705,32 @@ def cam_send_alert(name, msg, img):
         base = ca["public_base"] if ca["public_base"].startswith("https://") else \
             (tunnel["url"] if ca["tunnel"] and tunnel["url"] else "")
         if img and base:
-            tok = secrets.token_urlsafe(24)
-            cam_public[tok] = (img, time.time() + 86400)
-            url = base.rstrip("/") + f"/pub/snap/{tok}.jpg"
+            urls = []
+            for x in imgs:
+                tok = secrets.token_urlsafe(24)
+                cam_public[tok] = (x, time.time() + 86400)
+                urls.append(base.rstrip("/") + f"/pub/snap/{tok}.jpg")
+            url = urls[0]
             if ca.get("img_fmt") == "image":
                 pm = {"type": "image", "originalContentUrl": url, "previewImageUrl": url}
-            else:   # Flex bubble with the picture on top: the format MOPH Notify / LINE OA หมอพร้อม uses in its examples
+            else:   # Flex card: first shot big on top, the next shots smaller side by side, then the text
+                def pic(u, ratio="16:9"):
+                    return {"type": "image", "url": u, "size": "full", "aspectRatio": ratio, "aspectMode": "cover",
+                            "action": {"type": "uri", "uri": u}}
+                body = []
+                if len(urls) > 1:
+                    body.append({"type": "box", "layout": "horizontal", "spacing": "sm",
+                                 "contents": [pic(u) for u in urls[1:]]})
+                    body.append({"type": "text", "text": f"ภาพต่อเนื่อง {len(urls)} ช็อต ห่างกัน 1 วินาที (แตะเพื่อดูภาพใหญ่)",
+                                 "size": "xxs", "color": "#888888", "margin": "sm", "wrap": True})
+                body.append({"type": "text", "text": msg[:1000] or name, "wrap": True, "size": "sm", "margin": "md",
+                             "weight": "bold"})
                 pm = {"type": "flex", "altText": msg[:390] or "ภาพจากกล้อง",
-                      "contents": {"type": "bubble", "size": "giga",
-                                   "hero": {"type": "image", "url": url, "size": "full", "aspectRatio": "16:9",
-                                            "aspectMode": "cover", "action": {"type": "uri", "uri": url}},
-                                   "body": {"type": "box", "layout": "vertical", "contents": [
-                                       {"type": "text", "text": msg[:1000] or name, "wrap": True, "size": "sm"}]}}}
+                      "contents": {"type": "bubble", "size": "giga", "hero": pic(url),
+                                   "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": body}}}
             ok2, detail2 = moph_post(nurl, a["notify_client_key"], a["notify_secret_key"], {"messages": [pm]}, "MOPH Notify")
             log_alert(ok2, f"[กล้อง→Notify รูป {pm['type']}] {name}: {url}", detail2)
-            out.append("✅ รูป" if ok2 else f"❌ รูป: {detail2}")
+            out.append(f"✅ รูป {len(urls)} ช็อต" if ok2 else f"❌ รูป: {detail2}")
         elif img:
             out.append("(ไม่มีรูป: " + (tunnel["msg"] if ca["tunnel"] else "ยังไม่ได้เปิด Cloudflare Tunnel หรือใส่ที่อยู่ HTTPS") + ")")
     if ca["alert"] and a["client_key"]:
@@ -2782,6 +2810,7 @@ class Handler(BaseHTTPRequestHandler):
                 img, _ = cam_fetch(h["id"], h)
                 if img:
                     name = h.get("name", "")
+                    img = cam_burst(h["id"], h)
                     break
             ca = camalert_cfg()
             a = alert_cfg()
