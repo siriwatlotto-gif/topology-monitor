@@ -4,6 +4,10 @@
 
 > ทุกเวอร์ชัน: **ห้ามทับ** `config.json`, `incidents.json`, `alert_state.json`, `data.key` และโฟลเดอร์ `backup`, `snapshots`, `certs`, `tools` (ไฟล์เหล่านี้ไม่อยู่ใน ZIP อยู่แล้ว)
 
+## v1.10.0 (15 ธ.ค. 2569)
+- รองรับกล้อง **Hikvision** เต็มรูปแบบ: รับเหตุการณ์ตรวจจับคนผ่าน ISAPI alertStream ของกล้อง (Intrusion / Line Crossing / Region Entrance / Motion ที่มี Target = Human) ถ้าไม่ได้จะใช้ ONVIF แทนให้อัตโนมัติ · ภาพนิ่งผ่าน ISAPI
+- ไฟล์ที่เปลี่ยน: `server.py`, `static/index.html`, `README.md`, `CHANGELOG.md`
+
 ## v1.9.1 (15 ธ.ค. 2569)
 - แก้กล้องขึ้น "ตรวจจับไม่ได้: HTTP 404": ถ้าที่อยู่ ONVIF ที่กล้องแจ้งมาใช้ไม่ได้ โปรแกรมจะลองที่อยู่มาตรฐานอื่นให้เอง (`/onvif/device_service`, `/onvif/services`, `/onvif/event_service`, `/onvif/Events` …)
 - การรับเหตุการณ์หมดอายุแล้วต่อใหม่ทันทีโดยไม่ขึ้นป้ายเตือน (กลับไปใช้ระยะ 10 นาทีแบบเดิมที่ใช้ได้กับกล้อง TKH)

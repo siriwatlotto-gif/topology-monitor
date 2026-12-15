@@ -377,7 +377,8 @@ body:not(.viewer) .viewerOnly{display:none!important}
       <div class="hint" id="dWin"></div>
       <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn" onclick="camDiag()">🩺 ตรวจสอบการแจ้งเตือน (ดูสด)</button><span class="hint" style="margin:0">กดแล้วลองเดินผ่านกล้อง จะเห็นทันทีว่ากล้องส่งอะไรมา และทำไมส่ง / ไม่ส่ง</span></div>
       <div id="camDiag" style="display:none;margin-top:10px;background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px;max-height:320px;overflow:auto"></div>
-      <div class="hint">ใช้ระบบตรวจจับของกล้องเอง ผ่าน ONVIF Events: เปิด "Human detection / Intrusion / Cross line" ในหน้าเว็บของกล้อง และวาดพื้นที่หรือเส้นที่ต้องการตรวจไว้ที่กล้อง กล้องจะแจ้งเฉพาะคนที่เข้าในพื้นที่นั้น · เว้นเวลาว่าง = ตรวจตลอด 24 ชม.</div>
+      <div class="hint">Hikvision: รับเหตุการณ์ผ่าน ISAPI ของกล้องโดยตรง (เลือกยี่ห้อ Hikvision หรืออัตโนมัติ) เปิด Event › Smart Event › Intrusion / Line Crossing (Target: Human) หรือ Motion Detection ที่ติ๊ก Human แล้วติ๊ก "Notify Surveillance Center" ใน Linkage</div>
+      <div class="hint">กล้องยี่ห้ออื่น: ใช้ระบบตรวจจับของกล้องเอง ผ่าน ONVIF Events: เปิด "Human detection / Intrusion / Cross line" ในหน้าเว็บของกล้อง และวาดพื้นที่หรือเส้นที่ต้องการตรวจไว้ที่กล้อง กล้องจะแจ้งเฉพาะคนที่เข้าในพื้นที่นั้น · เว้นเวลาว่าง = ตรวจตลอด 24 ชม.</div>
     </div>
   </div>
   <div class="sec"><label>บริการ / พอร์ตที่ต้องการตรวจ (กดเพื่อเพิ่ม)</label>

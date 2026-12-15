@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.9.1"          # see CHANGELOG.md
+APP_VERSION = "1.10.0"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -1629,8 +1629,9 @@ def public_groups(hide=()):
 
 # ---- people detection through the camera's ONVIF events
 PERSON_RE = re.compile(r"human|person|people|pedestrian|intrusion|linecross|line_cross|tripwire|fielddetector|"
-                       r"crossline|linedetector|regionentr|objectdetect|objectsinside|smartdetect", re.I)
-MOTION_RE = re.compile(r"motion", re.I)
+                       r"crossline|linedetector|regionentr|objectdetect|objectsinside|smartdetect|"
+                       r"fielddetection|linedetection|regionexit|humandetect|targettype=human", re.I)
+MOTION_RE = re.compile(r"motion|\bvmd\b", re.I)
 TRUE_VALUES = {"true", "1", "on", "active", "yes"}
 
 
@@ -1916,6 +1917,67 @@ def telegram_send(token, chat, text, img=None, base="https://api.telegram.org"):
         return False, f"เชื่อมต่อ Telegram ไม่ได้: {e}"
 
 
+# ---- Hikvision: ISAPI alert stream (the camera's own event channel, more reliable than ONVIF on Hikvision)
+HIK_IGNORE = {"videoloss"}          # sent every few seconds as a heartbeat
+isapi_no = {}                       # hid -> time ISAPI was found missing (retry after an hour)
+
+
+def _hik_parse(xml_text):
+    """One <EventNotificationAlert> -> (topic, data dict, active)."""
+    def tag(name):
+        m = re.search(rf"<{name}>([^<]*)</{name}>", xml_text, re.I)
+        return m.group(1).strip() if m else ""
+    et = tag("eventType")
+    state = tag("eventState").lower()
+    data = {k: v for k, v in (("eventDescription", tag("eventDescription")), ("targetType", tag("targetType")),
+                              ("detectionTarget", tag("detectionTarget")), ("channelID", tag("channelID"))) if v}
+    tt = (data.get("targetType") or data.get("detectionTarget") or "").lower()
+    topic = f"ISAPI:{et}" + (f" targetType={tt}" if tt else "")
+    return topic, et.lower(), data, state != "inactive"
+
+
+def isapi_stream(hid, h, c, stop):
+    """Read /ISAPI/Event/notification/alertStream until it closes. Returns 'unsupported', 'auth' or 'closed'."""
+    url = _base(h.get("ip", ""), c["port"]) + "/ISAPI/Event/notification/alertStream"
+    try:
+        r = _opener(c["user"], c["pass"], url).open(url, timeout=70)
+    except urllib.error.HTTPError as e:
+        onvif_err[url] = f"HTTP {e.code}"
+        return "auth" if e.code == 401 else "unsupported"
+    except Exception as e:
+        onvif_err[url] = f"ติดต่อกล้องไม่ได้ ({getattr(e, 'reason', e)})"
+        return "closed"
+    cam_cache.setdefault(hid, {})["evt_err"] = ""
+    cam_cache[hid]["evt_ok"] = time.time()
+    cam_raw_add(hid, "— เชื่อมต่อรับเหตุการณ์จากกล้อง Hikvision สำเร็จ (ISAPI alertStream) —", "", False, False)
+    buf = ""
+    try:
+        with r:
+            while not stop.is_set():
+                line = r.readline()
+                if not line:
+                    return "closed"
+                buf += line.decode("utf-8", "ignore")
+                if "</EventNotificationAlert>" not in buf:
+                    if len(buf) > 200000:
+                        buf = buf[-20000:]
+                    continue
+                part, buf = buf.split("</EventNotificationAlert>", 1)
+                cam_cache.setdefault(hid, {})["evt_ok"] = time.time()
+                topic, et, data, active = _hik_parse(part)
+                if et in HIK_IGNORE or not et:
+                    continue
+                c = cam_cfg(h)
+                m = event_matches(topic, data, active, c["detect"]["kind"])
+                cam_raw_add(hid, topic, ", ".join(f"{k}={v}" for k, v in data.items()) + (" (active)" if active else " (inactive)"),
+                            active, m)
+                if m and c["detect"]["enabled"]:
+                    cam_on_detect(hid, topic)
+    except Exception as e:
+        onvif_err[url] = f"การเชื่อมต่อหลุด ({e})"
+    return "closed"
+
+
 def _event_urls(info, ip, port):
     """The event service address the camera reported, then common paths (some firmwares report a wrong one)."""
     base = _base(ip, port)
@@ -1957,6 +2019,23 @@ def cam_event_worker(hid, stop):
         if not h:
             return
         c = cam_cfg(h)
+        if c["brand"] in ("hikvision", "auto") and time.time() - isapi_no.get(hid, 0) > 3600:
+            res = isapi_stream(hid, h, c, stop)
+            url = _base(h.get("ip", ""), c["port"]) + "/ISAPI/Event/notification/alertStream"
+            if res == "closed":
+                if stop.is_set():
+                    return
+                if onvif_err.get(url):
+                    cam_cache.setdefault(hid, {})["evt_err"] = "รับเหตุการณ์ Hikvision ไม่ได้: " + onvif_err[url] + " · กำลังลองใหม่"
+                stop.wait(5)
+                continue
+            if res == "auth" and c["brand"] == "hikvision":
+                cam_cache.setdefault(hid, {})["evt_err"] = ("Hikvision ไม่ยอมรับชื่อผู้ใช้/รหัส (401) · ใช้บัญชี admin หรือผู้ใช้ที่มีสิทธิ์ "
+                                                            "'Remote: Notify Surveillance Center' แล้วลองใหม่")
+                stop.wait(60)
+                continue
+            isapi_no[hid] = time.time()          # not a Hikvision (or ISAPI off): use ONVIF below
+            cam_raw_add(hid, f"ℹ ไม่พบ ISAPI ({onvif_err.get(url, res)}) ใช้ ONVIF แทน", "", False, False)
         info = onvif_discover(hid, h.get("ip", ""), c["port"], c["user"], c["pass"], force=True)
         dev = _base(h.get("ip", ""), c["port"]) + "/onvif/device_service"
         if not info:
