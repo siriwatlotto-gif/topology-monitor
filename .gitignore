@@ -1,0 +1,10 @@
+# Local data: never commit (encrypted settings, keys, incident history, backups)
+config.json
+incidents.json
+alert_state.json
+data.key
+*.tmp
+backup/
+__pycache__/
+*.pyc
+*.tmbak

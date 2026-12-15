@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เข้าสู่ระบบ · Server Topology Monitor</title>
+<style>
+:root{--bg:#0b1220;--panel:#121e34;--line:#24365a;--text:#e6edf7;--muted:#8a9bb8;--blue:#3b82f6;--red:#ef4444;--green:#22c55e}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:radial-gradient(900px 600px at 20% -10%,#16294a 0%,transparent 60%),var(--bg);color:var(--text);
+  font-family:"Sarabun","Noto Sans Thai","Segoe UI",Tahoma,sans-serif}
+body{display:grid;place-items:center}
+.card{width:420px;padding:34px 34px 26px;border-radius:22px;background:linear-gradient(180deg,#152443,#101b33);border:1px solid #2a4371;
+  box-shadow:0 30px 80px rgba(0,0,0,.5);text-align:center}
+.logo{width:56px;height:56px;border-radius:16px;margin:0 auto 14px;display:grid;place-items:center;background:linear-gradient(135deg,#3b82f6,#22d3ee)}
+h1{margin:0;font-size:22px} .sub{color:var(--muted);font-size:14px;margin-top:6px;min-height:20px}
+.dots{display:flex;gap:14px;justify-content:center;margin:26px 0 8px}
+.dots span{width:18px;height:18px;border-radius:50%;border:2px solid #3b5583;transition:.12s}
+.dots span.f{background:var(--blue);border-color:var(--blue);box-shadow:0 0 12px rgba(59,130,246,.6)}
+.dots.err span{border-color:var(--red)} .dots.err span.f{background:var(--red);border-color:var(--red)}
+.dots.err{animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+.msg{min-height:22px;font-size:14px;color:var(--red);margin-bottom:6px}
+.msg.ok{color:var(--green)}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:8px}
+.pad button{height:62px;border-radius:16px;border:1px solid var(--line);background:#0f1a2e;color:var(--text);font-size:24px;font-weight:600;cursor:pointer;font-family:inherit}
+.pad button:hover{background:#17253f} .pad button:active{transform:scale(.96)}
+.pad .fn{font-size:15px;color:var(--muted)}
+.note{margin-top:18px;font-size:12.5px;color:var(--muted);line-height:1.6}
+.credit{margin-top:14px;font-size:12px;color:#93c5fd;font-weight:600}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+  <h1 id="h">ใส่ PIN เพื่อเข้าระบบ</h1>
+  <div class="sub" id="sub">Server Topology Monitor</div>
+  <div class="dots" id="dots"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  <div class="msg" id="msg"></div>
+  <div class="pad" id="pad"></div>
+  <div class="note" id="note"></div>
+  <div class="credit">พัฒนาโดย LOTTO7G</div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let mode = "login", pin = "", first = "", busy = false;
+function draw(){ [...$("dots").children].forEach((d,i)=>d.classList.toggle("f", i < pin.length)); }
+function err(t){ $("msg").className = "msg"; $("msg").textContent = t; $("dots").classList.add("err"); setTimeout(()=>{ $("dots").classList.remove("err"); pin=""; draw(); }, 450); }
+async function post(url, body){
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  return [r.ok, await r.json().catch(()=>({}))];
+}
+async function done(){
+  if (busy) return; busy = true;
+  try{
+    if (mode === "setup"){
+      if (!first){ first = pin; pin = ""; draw(); $("h").textContent = "ยืนยัน PIN อีกครั้ง"; $("msg").textContent = ""; return; }
+      if (pin !== first){ first = ""; $("h").textContent = "ตั้ง PIN 6 หลัก"; return err("PIN สองครั้งไม่ตรงกัน ลองใหม่"); }
+      const [ok, j] = await post("/api/auth/setup", {pin});
+      if (!ok){ first = ""; $("h").textContent = "ตั้ง PIN 6 หลัก"; return err(j.error || "ตั้ง PIN ไม่สำเร็จ"); }
+    } else if (mode === "unlock"){
+      $("msg").className = "msg ok"; $("msg").textContent = "กำลังปลดล็อกข้อมูล…";
+      const [ok, j] = await post("/api/auth/unlock", {pin});
+      if (!ok) return err(j.error || "PIN ไม่ถูกต้อง");
+    } else {
+      const [ok, j] = await post("/api/auth/login", {pin});
+      if (!ok) return err(j.error || "PIN ไม่ถูกต้อง");
+    }
+    $("msg").className = "msg ok"; $("msg").textContent = "สำเร็จ กำลังเข้าสู่หน้า Topology…";
+    location.href = "/";
+  } finally { busy = false; }
+}
+function key(k){
+  if (mode === "blocked") return;
+  if (k === "⌫") pin = pin.slice(0,-1);
+  else if (k === "C") pin = "";
+  else if (/\d/.test(k) && pin.length < 6) pin += k;
+  draw();
+  if (pin.length === 6) setTimeout(done, 120);
+}
+["1","2","3","4","5","6","7","8","9","C","0","⌫"].forEach(k=>{
+  const b = document.createElement("button"); b.textContent = k === "C" ? "ล้าง" : k; if (!/\d/.test(k)) b.className = "fn";
+  b.onclick = ()=>key(k); $("pad").appendChild(b);
+});
+document.addEventListener("keydown", e=>{ if (/^\d$/.test(e.key)) key(e.key); else if (e.key === "Backspace") key("⌫"); else if (e.key === "Escape") key("C"); });
+(async ()=>{
+  const st = await (await fetch("/api/auth/status", {cache:"no-store"})).json();
+  if (st.logged_in) return location.href = "/";
+  if (st.locked){
+    if (st.can_unlock){
+      mode = "unlock"; $("h").textContent = "ย้ายข้อมูลมาเครื่องนี้";
+      $("sub").textContent = "ใส่ PIN เดิม (จากเครื่องเก่า) เพื่อปลดล็อกข้อมูล";
+      $("note").textContent = "ข้อมูลถูกล็อกไว้กับเครื่อง/บัญชี Windows เดิม ใส่ PIN เดิมครั้งเดียว ระบบจะย้ายมาใช้บนเครื่องนี้ ข้อมูลครบทุกอย่าง";
+    } else {
+      mode = "blocked"; $("h").textContent = "ข้อมูลถูกล็อกไว้กับเครื่องเดิม";
+      $("sub").textContent = "";
+      $("note").innerHTML = "ไฟล์ data.key มาจากเวอร์ชันก่อน จึงปลดล็อกด้วย PIN ไม่ได้<br>ทางแก้: บนเครื่องเก่า อัปเดตเป็นเวอร์ชันนี้ แล้วเข้าหน้าเว็บด้วย PIN 1 ครั้ง จากนั้นคัดลอกทั้งโฟลเดอร์มาใหม่<br>(ดู README หัวข้อ ย้ายเครื่อง) · ไม่มีไฟล์ใดถูกลบ";
+      $("pad").style.display = "none"; $("dots").style.display = "none";
+    }
+    return;
+  }
+  if (!st.pin_set){
+    if (st.local){
+      mode = "setup"; $("h").textContent = "ตั้ง PIN 6 หลัก";
+      $("sub").textContent = "ใช้ครั้งแรก: ตั้ง PIN สำหรับเข้าหน้า Topology";
+      $("note").textContent = "PIN ถูกเก็บแบบเข้ารหัสทางเดียว (hash) ถ้าลืม PIN ให้รัน reset-pin.bat บนเครื่องนี้ แล้วตั้งใหม่ ข้อมูลอื่นไม่หาย";
+    } else {
+      mode = "blocked"; $("h").textContent = "ยังไม่ได้ตั้ง PIN";
+      $("sub").textContent = "";
+      $("note").innerHTML = "การตั้ง PIN ครั้งแรกต้องทำบนเครื่องที่รันโปรแกรม<br>เปิด <b>http://localhost:" + (location.port || 80) + "</b> บนเครื่องนั้น";
+      $("pad").style.display = "none"; $("dots").style.display = "none";
+    }
+  } else {
+    $("note").textContent = "จอนี้จะจำการเข้าระบบไว้ 30 วัน · ใส่ผิด 5 ครั้งจะถูกล็อก 5 นาที";
+  }
+})();
+</script>
+</body>
+</html>

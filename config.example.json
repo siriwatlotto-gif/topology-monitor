@@ -1,0 +1,214 @@
+{
+ "settings": {
+  "title": "Server Topology Monitor",
+  "interval_sec": 15,
+  "timeout_ms": 1500,
+  "slow_ms": 300,
+  "fail_threshold": 2,
+  "pin": ""
+ },
+ "root": {
+  "name": "Core Switch (Cisco)",
+  "ip": "Data Center · Server Farm"
+ },
+ "groups": [
+  {
+   "id": "g1",
+   "name": "ESXi-01 (VMware)",
+   "kind": "vm",
+   "hosts": [
+    {
+     "id": "h1",
+     "name": "HIS-DB01",
+     "ip": "127.0.0.1",
+     "os": "linux",
+     "note": "HOSxP",
+     "services": [
+      {
+       "id": "s1",
+       "name": "PostgreSQL",
+       "type": "pgsql",
+       "port": 15432
+      },
+      {
+       "id": "s2",
+       "name": "SSH",
+       "type": "ssh",
+       "port": 10022
+      }
+     ]
+    },
+    {
+     "id": "h2",
+     "name": "LIS-DB",
+     "ip": "127.0.0.2",
+     "os": "linux",
+     "note": "LAB",
+     "services": [
+      {
+       "id": "s3",
+       "name": "MySQL",
+       "type": "mysql",
+       "port": 13306
+      },
+      {
+       "id": "s4",
+       "name": "Replica",
+       "type": "mysql",
+       "port": 13307
+      }
+     ]
+    }
+   ],
+   "ip": "127.0.0.9"
+  },
+  {
+   "id": "g9",
+   "name": "ESXi-02 (VMware)",
+   "kind": "vm",
+   "ip": "192.0.2.50",
+   "hosts": [
+    {
+     "id": "h9",
+     "name": "PACS-VM",
+     "ip": "192.0.2.10",
+     "os": "vm",
+     "note": "PACS",
+     "services": [
+      {
+       "id": "s90",
+       "name": "HTTPS",
+       "type": "web",
+       "port": 443
+      }
+     ]
+    },
+    {
+     "id": "h10",
+     "name": "HR-VM",
+     "ip": "192.0.2.11",
+     "os": "windows",
+     "note": "HR",
+     "services": [
+      {
+       "id": "s91",
+       "name": "SQL Server",
+       "type": "mssql",
+       "port": 1433
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "g2",
+   "name": "Linux Servers",
+   "kind": "linux",
+   "hosts": [
+    {
+     "id": "h4",
+     "name": "DOCKER-01",
+     "ip": "127.0.0.3",
+     "os": "docker",
+     "note": "Apps",
+     "services": [
+      {
+       "id": "s6",
+       "name": "Docker API",
+       "type": "docker",
+       "port": 12375
+      },
+      {
+       "id": "s7",
+       "name": "Portainer",
+       "type": "docker",
+       "port": 19443
+      },
+      {
+       "id": "s8",
+       "name": "Web App",
+       "type": "web",
+       "port": 18080
+      },
+      {
+       "id": "s9",
+       "name": "PostgreSQL",
+       "type": "pgsql",
+       "port": 15432
+      }
+     ]
+    },
+    {
+     "id": "h5",
+     "name": "WEB-01",
+     "ip": "127.0.0.1",
+     "os": "linux",
+     "note": "Nginx",
+     "services": [
+      {
+       "id": "s10",
+       "name": "HTTP",
+       "type": "web",
+       "port": 18080
+      },
+      {
+       "id": "s11",
+       "name": "MySQL",
+       "type": "mysql",
+       "port": 13306
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "g3",
+   "name": "Windows Servers",
+   "kind": "windows",
+   "hosts": [
+    {
+     "id": "h6",
+     "name": "AD-DC01",
+     "ip": "127.0.0.4",
+     "os": "windows",
+     "note": "Domain",
+     "services": [
+      {
+       "id": "s12",
+       "name": "RDP",
+       "type": "rdp",
+       "port": 13389
+      },
+      {
+       "id": "s13",
+       "name": "SMB",
+       "type": "smb",
+       "port": 10445
+      }
+     ]
+    },
+    {
+     "id": "h7",
+     "name": "FILE-SRV",
+     "ip": "192.0.2.20",
+     "os": "windows",
+     "note": "",
+     "services": [
+      {
+       "id": "s14",
+       "name": "SMB",
+       "type": "smb",
+       "port": 445
+      },
+      {
+       "id": "s15",
+       "name": "RDP",
+       "type": "rdp",
+       "port": 3389
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

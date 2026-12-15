@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server Topology Monitor</title>
+<style>
+:root{
+  --bg:#0b1220; --bg2:#0f1a2e; --panel:#121e34; --panel2:#17253f; --line:#24365a;
+  --text:#e6edf7; --muted:#8a9bb8; --dim:#5d6f8f;
+  --green:#22c55e; --yellow:#f5b400; --red:#ef4444; --blue:#3b82f6; --cyan:#22d3ee;
+  --glow-g:0 0 10px rgba(34,197,94,.75); --glow-y:0 0 10px rgba(245,180,0,.75); --glow-r:0 0 12px rgba(239,68,68,.9);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:"Segoe UI","Leelawadee UI","Noto Sans Thai","Tahoma",system-ui,sans-serif;overflow:hidden}
+body{background:radial-gradient(1200px 700px at 30% -10%,#16264a 0%,transparent 60%),
+  radial-gradient(900px 600px at 110% 110%,#13243f 0%,transparent 55%),var(--bg)}
+button{font-family:inherit}
+/* ---------- header ---------- */
+header{height:72px;display:flex;align-items:center;gap:22px;padding:0 26px;
+  border-bottom:1px solid var(--line);background:rgba(11,18,32,.75);backdrop-filter:blur(6px)}
+.brand{display:flex;align-items:center;gap:12px;min-width:330px}
+.brand .logo{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;
+  background:linear-gradient(135deg,#2563eb,#22d3ee);box-shadow:0 4px 18px rgba(34,211,238,.35)}
+.brand h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.3px}
+.brand small{display:block;color:var(--muted);font-size:12.5px;font-weight:400;margin-top:2px}
+.stats{display:flex;gap:12px;flex:1}
+.stat{display:flex;align-items:center;gap:10px;padding:8px 16px;border-radius:12px;background:var(--panel);
+  border:1px solid var(--line);min-width:118px}
+.stat .n{font-size:24px;font-weight:700;line-height:1}
+.stat .l{font-size:12px;color:var(--muted);line-height:1.2}
+.stat.g .n{color:var(--green)} .stat.y .n{color:var(--yellow)} .stat.r .n{color:var(--red)}
+.stat.r.on{border-color:rgba(239,68,68,.6);box-shadow:0 0 0 1px rgba(239,68,68,.35),0 0 22px rgba(239,68,68,.25)}
+.sep{width:1px;height:38px;background:var(--line)}
+.clock{text-align:right;min-width:190px}
+.clock .t{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.clock .d{font-size:12px;color:var(--muted)}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:10px;
+  padding:9px 16px;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:.15s}
+.btn:hover{border-color:#3b5b92;background:#1d2e4f}
+.btn.primary{background:linear-gradient(135deg,#2563eb,#1d9bd8);border-color:transparent;font-weight:600}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.danger{color:#fecaca;border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.12)}
+/* ---------- layout ---------- */
+main{display:flex;height:calc(100% - 72px)}
+#viewport{flex:1;position:relative;min-width:0}
+#canvasWrap{position:absolute;inset:56px 0 0 0;overflow:auto}
+#canvas{position:relative;min-height:100%;padding:26px 30px 40px;min-width:100%;width:max-content}
+#links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+body.noside aside{display:none}
+#miniEv{position:absolute;left:18px;bottom:18px;z-index:5;max-width:560px;background:rgba(18,30,52,.92);border:1px solid #2a416b;border-radius:12px;
+  padding:8px 12px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.45);cursor:pointer}
+#miniEv div{display:flex;align-items:center;gap:8px;padding:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#miniEv .tm{color:var(--dim);font-variant-numeric:tabular-nums}
+aside{width:320px;border-left:1px solid var(--line);background:rgba(15,26,46,.7);display:flex;flex-direction:column}
+aside h3{margin:0;font-size:13px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.side-sec{padding:18px 20px;border-bottom:1px solid var(--line)}
+#events{flex:1;overflow:auto;padding:6px 12px 16px}
+.ev{display:flex;gap:10px;padding:9px 8px;border-bottom:1px dashed #1f3052;font-size:13.5px;align-items:flex-start}
+.ev .tm{color:var(--dim);font-variant-numeric:tabular-nums;min-width:62px;font-size:12.5px;padding-top:1px}
+.ev .dot{margin-top:5px}
+.legend{display:grid;grid-template-columns:1fr;gap:9px;margin-top:12px;font-size:13.5px;color:#c7d3e6}
+.legend div{display:flex;align-items:center;gap:10px}
+.legend .ln{width:34px;height:0;border-top:3px solid}
+.empty{color:var(--dim);font-size:13px;padding:14px 8px}
+/* ---------- topology ---------- */
+.root-row{display:flex;justify-content:center;margin-bottom:70px}
+.root{display:flex;align-items:center;gap:14px;padding:14px 24px;border-radius:16px;background:linear-gradient(180deg,#1a2b4d,#14233f);
+  border:1px solid #2f4d82;box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 0 4px rgba(59,130,246,.08);cursor:pointer}
+.root .nm{font-size:18px;font-weight:700}
+.root .sub{font-size:12.5px;color:var(--muted)}
+.groups{display:flex;flex-wrap:wrap;gap:46px 24px;align-items:flex-start;justify-content:center}
+.group{display:flex;flex-direction:column;align-items:stretch}
+.ghead{position:relative;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;
+  background:var(--panel2);border:1px solid #2a416b;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.ghead.yellow{border-color:rgba(245,180,0,.75)}
+.ghead.red{border:2px solid var(--red);background:linear-gradient(180deg,#2a1420,#1d1220);
+  box-shadow:0 0 0 3px rgba(239,68,68,.18),0 0 26px rgba(239,68,68,.35);animation:alarm 1.6s ease-in-out infinite}
+.gip{overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted);margin-top:2px;display:flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gip .dot{width:9px;height:9px}
+.ghead .gi{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:#0e1830;border:1px solid #2a416b}
+.ghead .gn{font-weight:700;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ghead .gc{font-size:12px;color:var(--muted);margin-top:2px}
+.ghead .gc b{font-weight:600}
+.ghead .acts{flex:none;margin-left:auto;display:flex;gap:6px}
+.ibtn{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:#0f1a2e;color:var(--text);
+  cursor:pointer;display:grid;place-items:center;font-size:17px;line-height:1;padding:0}
+.ibtn:hover{border-color:#3b82f6;background:#15284a}
+.ibtn.add{background:rgba(34,197,94,.14);border-color:rgba(34,197,94,.45);color:#86efac;font-weight:700}
+.hosts{display:grid;grid-auto-flow:column;column-gap:24px;row-gap:12px;padding:18px 0 0 24px;align-items:start}
+.hosts.cmp{row-gap:6px;padding-top:14px}
+.addwrap{padding:14px 0 0 26px}
+.host.cmp{padding:0 9px 0 6px;border-radius:9px;display:flex;align-items:center;gap:7px;height:30px}
+.host.cmp:hover{transform:none}
+.host.cmp .hi{width:20px;height:20px;border-radius:5px;border:0;background:transparent}
+.host.cmp .hi svg{width:17px;height:17px}
+.host.cmp .hn{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.host.cmp .cip{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.host.cmp .cb{flex:1;min-width:0;line-height:1.2}
+.sdots{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:86px;flex:none}
+.sdots .dot{width:9px;height:9px}
+.host.cmp.red{animation:none;box-shadow:0 0 0 2px rgba(239,68,68,.25),0 0 14px rgba(239,68,68,.35)}
+.host.cmp.red{border-width:2px}
+.gsum{margin:14px 0 0 0;padding:12px 14px;border-radius:12px;background:#0f1a2e;border:1px dashed #2f4673;cursor:pointer}
+.gsum:hover{border-color:#3b82f6}
+.gsum .dots{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.gsum .dots .dot{width:13px;height:13px;cursor:pointer}
+.gsum .t{font-size:12.5px;color:var(--muted)}
+.gsum .t b{font-weight:700}
+.ibtn.col{font-size:14px}
+.cmpv .ghead{padding:8px 10px;gap:9px;border-radius:12px}
+.cmpv .ghead .gi{width:30px;height:30px;border-radius:8px}
+.cmpv .ghead .gi svg{width:21px;height:21px}
+.cmpv .ghead > div:nth-child(2){padding-right:30px}
+.cmpv .ghead:hover > div:nth-child(2){padding-right:110px}
+.cmpv .ghead .gn{font-size:14px}
+.cmpv .ghead .acts .ibtn:not(.col){display:none}
+.cmpv .ghead:hover .acts .ibtn{display:grid}
+.cmpv .ghead .acts{position:absolute;right:8px;top:8px;background:var(--panel2);padding-left:4px}
+.cmpv .root-row{margin-bottom:44px}
+.cmpv .root{padding:10px 20px}
+.cmpv .addhost{padding:7px;font-size:12.5px}
+.cmpv .addwrap{padding-top:8px}
+/* toolbar */
+.tbar{position:absolute;left:0;right:0;top:0;height:56px;display:flex;align-items:center;gap:12px;padding:0 22px;
+  border-bottom:1px solid var(--line);background:rgba(11,18,32,.6);z-index:4}
+.tbar .search{position:relative;width:300px}
+.tbar .search input{padding-left:34px;height:38px}
+.tbar .search svg{position:absolute;left:11px;top:11px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0f1a2e}
+.seg button{border:0;background:transparent;color:var(--muted);padding:9px 14px;font-size:13.5px;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:6px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:#1d3461;color:var(--text);font-weight:600}
+.seg button .cnt{background:var(--red);color:#fff;border-radius:10px;padding:0 7px;font-size:11.5px;font-weight:700}
+.tbar .info{margin-left:auto;font-size:12.5px;color:var(--dim)}
+.host{position:relative;border-radius:14px;background:linear-gradient(180deg,#15233e,#111d34);border:1.5px solid #2a416b;
+  padding:10px 12px;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer;transition:transform .12s,border-color .2s}
+.host:hover{transform:translateY(-2px);border-color:#4a6aa5}
+.host.yellow{border-color:rgba(245,180,0,.7)}
+.host.red{border:2px solid var(--red);background:linear-gradient(180deg,#2a1420,#1d1220);
+  box-shadow:0 0 0 3px rgba(239,68,68,.18),0 0 26px rgba(239,68,68,.35);animation:alarm 1.6s ease-in-out infinite}
+@keyframes alarm{50%{box-shadow:0 0 0 3px rgba(239,68,68,.05),0 0 10px rgba(239,68,68,.15)}}
+.host.pending{opacity:.75}
+.htop{display:flex;align-items:center;gap:12px}
+.hi{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:#0c1529;border:1px solid #24365a;flex:none}
+.hn{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hip{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:3px;display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden}
+.hbody{flex:1;min-width:0}
+.msi{color:var(--dim)}
+.okdot{width:12px;height:12px;border-radius:50%;background:var(--green);box-shadow:var(--glow-g);flex:none;margin-left:auto;align-self:flex-start;margin-top:4px}
+.badge{overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:11px;padding:2px 7px;border-radius:6px;background:#0c1529;border:1px solid #24365a;color:#a9b8d3}
+.hstate{margin-left:auto;text-align:right;flex:none;max-width:110px}
+.hstate .lbl{font-size:11.5px;font-weight:700;letter-spacing:.6px}
+.hstate .ms{font-size:11.5px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.lbl.green{color:var(--green)} .lbl.yellow{color:var(--yellow)} .lbl.red{color:var(--red)} .lbl.pending{color:var(--muted)}
+.svcs{display:flex;flex-wrap:wrap;gap:5px 6px;margin-top:9px;padding-top:8px;border-top:1px solid #22355a}
+.svc{display:flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 8px 3px 7px;border-radius:7px;background:#0d172c;min-width:0;max-width:100%;height:21px}
+.svc .sn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svc .sp{color:var(--dim);margin-left:2px;font-variant-numeric:tabular-nums;font-size:11.5px}
+.svc.red{background:rgba(239,68,68,.12)} .svc.yellow{background:rgba(245,180,0,.1)}
+.nosvc{font-size:11.5px;color:var(--dim);margin-top:6px}
+.dot{width:11px;height:11px;border-radius:50%;flex:none;background:#475569}
+.dot.green{background:var(--green);box-shadow:var(--glow-g)}
+.dot.yellow{background:var(--yellow);box-shadow:var(--glow-y)}
+.dot.red{background:var(--red);box-shadow:var(--glow-r);animation:blink 1s steps(2,start) infinite}
+@keyframes blink{50%{opacity:.35}}
+.hacts{position:absolute;top:-11px;right:10px;display:none;gap:5px}
+.host:hover .hacts{display:flex}
+.hacts .ibtn{width:26px;height:26px;font-size:13px;background:#1b2b4b}
+.addhost{margin-top:2px;border:1.5px dashed #2f4673;border-radius:14px;padding:12px;text-align:center;color:var(--muted);
+  font-size:13.5px;cursor:pointer;background:rgba(15,26,46,.4)}
+.addhost:hover{border-color:#22c55e;color:#86efac}
+.addgroup{width:150px;font-size:13.5px;align-self:flex-start;border:1.5px dashed #2f4673;border-radius:14px;padding:22px 14px;text-align:center;
+  color:var(--muted);cursor:pointer;background:rgba(15,26,46,.35)}
+.addgroup:hover{border-color:#3b82f6;color:#93c5fd}
+.zoombar{position:absolute;right:22px;bottom:20px;z-index:5;display:flex;align-items:center;gap:4px;padding:6px;border-radius:14px;
+  background:rgba(18,30,52,.92);border:1px solid #2a416b;box-shadow:0 10px 30px rgba(0,0,0,.45);backdrop-filter:blur(6px)}
+.zoombar button{height:40px;min-width:40px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--text);
+  font-size:20px;cursor:pointer;padding:0 10px;display:grid;place-items:center}
+.zoombar button:hover{background:#1d2e4f;border-color:#3b5b92}
+.zoombar .pct{font-size:14px;font-weight:600;min-width:62px;font-variant-numeric:tabular-nums}
+.zoombar .txt{font-size:13.5px}
+.zoombar .zs{width:1px;height:24px;background:var(--line);margin:0 4px}
+.flow{stroke-dasharray:7 7;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-14}}
+/* ---------- modal ---------- */
+.backdrop{position:fixed;inset:0;background:rgba(3,8,18,.66);display:none;align-items:center;justify-content:center;z-index:20}
+.backdrop.show{display:flex}
+.modal{width:760px;max-height:88vh;overflow:auto;background:#121e34;border:1px solid #2a416b;border-radius:18px;
+  box-shadow:0 30px 80px rgba(0,0,0,.6);padding:24px 26px}
+.modal h2{margin:0 0 18px;font-size:20px}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px}
+input,select{width:100%;padding:10px 12px;border-radius:9px;border:1px solid #2a416b;background:#0c1529;color:var(--text);
+  font-size:14px;font-family:inherit;outline:none}
+input:focus,select:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.2)}
+.oscards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.oscard{border:1.5px solid #2a416b;border-radius:12px;padding:10px 6px;text-align:center;cursor:pointer;font-size:13px;background:#0c1529}
+.oscard.sel{border-color:#3b82f6;background:#13284c;box-shadow:0 0 0 3px rgba(59,130,246,.18)}
+.oscard svg{display:block;margin:0 auto 6px}
+.presets{display:flex;flex-direction:column;gap:7px;margin:6px 0 12px;max-height:300px;overflow:auto;padding-right:4px}
+.pcat{display:grid;grid-template-columns:96px 1fr;gap:8px;align-items:start}
+.pcl{font-size:12px;color:var(--muted);padding-top:6px}
+.pch{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px !important;padding:5px 10px !important}
+.chip{font-size:12.5px;padding:6px 11px;border-radius:20px;border:1px solid #2a416b;background:#0c1529;color:#c7d3e6;cursor:pointer}
+.chip:hover{border-color:#22c55e;color:#86efac}
+.srow{display:grid;grid-template-columns:1fr 120px 36px;gap:8px;margin-bottom:8px}
+.mfoot{display:flex;gap:10px;margin-top:22px;align-items:center}
+.mfoot .sp{flex:1}
+.hint{font-size:12px;color:var(--dim);margin-top:6px}
+.sec{margin-top:18px}
+.chk{display:flex;align-items:center;gap:9px;font-size:14px;color:var(--text);margin:0;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:#22c55e}
+.chk.big{font-size:15.5px;font-weight:600;padding:12px 14px;border:1px solid #2a416b;border-radius:10px;background:#0c1529}
+.opts{display:flex;flex-direction:column;gap:8px}
+.recip{display:grid;grid-template-columns:1fr 1.2fr 36px;gap:8px;align-items:center;padding:8px 10px;border:1px solid #22355a;border-radius:9px;margin-bottom:6px;background:#0c1529;font-size:14px}
+.recip .cid{font-variant-numeric:tabular-nums;color:var(--muted);letter-spacing:.5px}
+.alog{max-height:150px;overflow:auto;font-size:12.5px;border:1px solid #22355a;border-radius:9px;padding:4px 10px;background:#0c1529}
+.alog div{padding:5px 0;border-bottom:1px dashed #1f3052;display:flex;gap:8px}
+.alog div:last-child{border-bottom:0}
+#alertBtn.on,#envBtn.on{border-color:rgba(34,197,94,.6);color:#86efac}
+.modal .dim{color:var(--muted)} .hint code{background:#0f1a2e;border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:#93c5fd}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1b2b4b;border:1px solid #2f4d82;padding:10px 18px;
+  border-radius:10px;font-size:14px;display:none;z-index:30}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#24365a;border-radius:8px}::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- server room (eWeLink / Sonoff) ---------- */
+.root-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:22px}
+.envL,.envR{display:flex;gap:14px;align-items:stretch;flex-wrap:wrap}
+.envL{justify-content:flex-end} .envR{justify-content:flex-start}
+.envc{min-width:178px;padding:10px 14px;border-radius:14px;background:linear-gradient(180deg,#162746,#111e37);border:1px solid #2a4371;
+  box-shadow:0 8px 22px rgba(0,0,0,.3);position:relative}
+.envc.yellow{border:2px solid var(--yellow)} .envc.red{border:2px solid var(--red);box-shadow:0 0 0 4px rgba(239,68,68,.15),0 8px 22px rgba(0,0,0,.3)}
+.envc.off{opacity:.6}
+.envc .et{font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.envc .et .dot{margin-left:auto}
+.envc .ev2{display:flex;align-items:baseline;gap:12px;margin-top:4px;font-variant-numeric:tabular-nums}
+.envc .tp{font-size:30px;font-weight:800;line-height:1.05}
+.envc .tp small{font-size:15px;font-weight:600;color:var(--muted)}
+.envc .hm{font-size:17px;font-weight:700;color:#7dd3fc}
+.envc .tp.green{color:var(--green)} .envc .tp.yellow{color:var(--yellow)} .envc .tp.red{color:var(--red)}
+.envc .ed{font-size:11.5px;color:var(--yellow);margin-top:3px;max-width:220px}
+.acbtns{display:flex;gap:6px;margin-top:8px}
+.acbtns button{flex:1;border:1px solid var(--line);background:#0f1a2e;color:var(--text);border-radius:9px;padding:6px 10px;font-size:13px;cursor:pointer;font-family:inherit;font-weight:600}
+.acbtns button.on{background:#0f3a26;border-color:var(--green);color:#86efac}
+.acbtns button.offb.act{background:#3a1820;border-color:#7f2a3a;color:#fca5a5}
+.acst{font-size:22px;font-weight:800;margin-top:4px} .acst.on{color:var(--green)} .acst.off{color:var(--muted)}
+.envadd{border:1px dashed var(--line);border-radius:14px;color:var(--muted);display:flex;align-items:center;justify-content:center;padding:10px 16px;cursor:pointer;font-size:13px;background:transparent;font-family:inherit}
+.devtbl{width:100%;border-collapse:collapse;font-size:13px}
+.devtbl th{color:var(--muted);font-weight:600;text-align:left;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.devtbl td{padding:5px 6px;border-bottom:1px dashed #1f3052;vertical-align:middle}
+.devtbl input[type=number]{width:62px} .devtbl input.lb{width:150px} .devtbl select{width:auto}
+.devtbl .rd{font-variant-numeric:tabular-nums;white-space:nowrap}
+.steps{margin:6px 0 0 18px;padding:0;font-size:13px;color:#c7d3e6;line-height:1.7}
+.steps code{background:#0f1a2e;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12.5px}
+.chan{border:1px solid var(--line);border-radius:14px;padding:12px 14px 4px;margin-top:14px;background:rgba(15,26,46,.55)}
+.chanh{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.chanh .chk.big{flex:1;margin:0}
+.chan .fg{margin-top:4px}
+.brand small .credit{color:#93c5fd;font-weight:600}
+header .btn{white-space:nowrap;padding-left:12px;padding-right:12px}
+header{gap:14px}
+header .stat{min-width:0;padding:8px 12px}
+header .clock{min-width:150px}
+#credit{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);font-size:12px;color:#6f86ad;z-index:5;pointer-events:none;letter-spacing:.3px}
+#credit b{color:#93c5fd;font-weight:600}
+.brand small{white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5 6 16.6M12 11.5l6 5.1"/></svg></div>
+    <div><h1 id="title">Server Topology Monitor</h1><small><span id="subtitle">ตรวจสอบสถานะเซิร์ฟเวอร์แบบเรียลไทม์</span></small></div>
+  </div>
+  <div class="stats">
+    <div class="stat g"><div class="n" id="sHg">0</div><div class="l">เครื่อง<br>ปกติ</div></div>
+    <div class="stat y"><div class="n" id="sHy">0</div><div class="l">เครื่อง<br>เตือน</div></div>
+    <div class="stat r" id="sHrBox"><div class="n" id="sHr">0</div><div class="l">เครื่อง<br>ล่ม</div></div>
+    <div class="sep"></div>
+    <div class="stat g"><div class="n" id="sSg">0</div><div class="l">บริการ<br>ทำงาน</div></div>
+    <div class="stat y"><div class="n" id="sSy">0</div><div class="l">บริการ<br>ช้า/เตือน</div></div>
+    <div class="stat r" id="sSrBox"><div class="n" id="sSr">0</div><div class="l">บริการ<br>หยุด</div></div>
+  </div>
+  <button class="btn" onclick="openEnv()" id="envBtn">🌡️ ห้อง Server</button>
+  <button class="btn" onclick="openAlert()" id="alertBtn">🔔 แจ้งเตือน</button>
+  <a class="btn" href="/report" style="text-decoration:none">📊 รายงาน</a>
+  <button class="btn primary" onclick="openGroup()">＋ เพิ่มกลุ่ม</button>
+  <button class="btn" title="เปลี่ยน PIN / ออกจากระบบ" onclick="openPin()">🔒</button>
+  <div class="clock"><div class="t" id="clock">--:--:--</div><div class="d" id="lastcheck">กำลังเชื่อมต่อ…</div></div>
+</header>
+<main>
+  <div id="viewport">
+  <div class="tbar">
+    <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8a9bb8" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" placeholder="ค้นหาชื่อเครื่อง, IP, บริการ…  (กด / )" autocomplete="off"></div>
+    <div class="seg"><button id="fAll" onclick="setView('problems',false)">ทั้งหมด</button><button id="fBad" onclick="setView('problems',true)">เฉพาะที่มีปัญหา <span class="cnt" id="badCnt">0</span></button></div>
+    <div class="seg"><button id="vNorm" onclick="setView('compact',false)">การ์ดเต็ม</button><button id="vCmp" onclick="setView('compact',true)">กะทัดรัด</button></div>
+    <div class="seg"><button id="vFit" title="จัดคอลัมน์และขยายให้พอดีจอโดยอัตโนมัติ" onclick="setView('autofit', !isAutofit())">⤢ จัดเต็มจออัตโนมัติ</button><button id="vSide" title="แสดง/ซ่อนแถบเหตุการณ์ด้านขวา" onclick="setView('hideSide', VIEW.hideSide === false)">☰ แถบเหตุการณ์</button></div>
+    <div class="seg"><button onclick="collapseAll(true)">▸ ย่อทุกกลุ่ม</button><button onclick="collapseAll(false)">▾ ขยายทุกกลุ่ม</button></div>
+    <div class="info" id="tinfo"></div>
+  </div>
+  <div id="miniEv" title="กดเพื่อเปิดแถบเหตุการณ์" onclick="setView('hideSide', false)" style="display:none"></div>
+  <div class="zoombar">
+    <button title="ย่อ (ปุ่ม -)" onclick="zoomBy(-0.1)">−</button>
+    <button class="pct" title="กลับเป็น 100% (ปุ่ม 0)" id="zPct" onclick="setZoom(1)">100%</button>
+    <button title="ขยาย (ปุ่ม +)" onclick="zoomBy(0.1)">＋</button>
+    <span class="zs"></span>
+    <button class="txt" title="ปรับให้พอดีจอ (ปุ่ม F)" onclick="fitZoom()">⤢ พอดีจอ</button>
+  </div>
+  <div id="canvasWrap"><div id="canvas">
+    <svg id="links"></svg>
+    <div class="root-row"><div class="envL" id="envL"></div><div class="root" id="root" onclick="openRoot()"></div><div class="envR" id="envR"></div></div>
+    <div class="groups" id="groups"></div>
+  </div></div>
+  </div>
+  <aside>
+    <div class="side-sec">
+      <h3>สัญลักษณ์</h3>
+      <div class="legend">
+        <div><span class="dot green"></span> ทำงานปกติ</div>
+        <div><span class="dot yellow"></span> ตอบสนองช้า / ping ไม่ได้แต่พอร์ตเปิด / เพิ่งพลาด 1 ครั้ง</div>
+        <div><span class="dot red" style="animation:none"></span> พอร์ตปิด / บริการหยุด</div>
+        <div><span class="ln" style="border-color:var(--green)"></span> เส้นเชื่อมปกติ</div>
+        <div><span class="ln" style="border-color:var(--red);border-top-style:dashed"></span> เครื่องล่มทั้งเครื่อง (ขอบแดง)</div>
+      </div>
+    </div>
+    <div class="side-sec" style="padding-bottom:10px"><h3>เหตุการณ์ล่าสุด</h3></div>
+    <div id="events"></div>
+  </aside>
+</main>
+
+<!-- host modal -->
+<div id="credit">Server Topology Monitor · <b>พัฒนาโดย LOTTO7G</b></div>
+<div class="backdrop" id="hostModal"><div class="modal">
+  <h2 id="hmTitle">เพิ่มเครื่อง</h2>
+  <div class="oscards" id="osCards"></div>
+  <div class="fg sec">
+    <div><label>ชื่อเครื่อง</label><input id="hName" placeholder="เช่น HIS-DB01"></div>
+    <div><label>IP Address / Hostname</label><input id="hIp" placeholder="เช่น 192.168.10.21"></div>
+    <div><label>กลุ่ม</label><select id="hGroup"></select></div>
+    <div><label>หมายเหตุ</label><input id="hNote" placeholder="เช่น ฐานข้อมูล HOSxP"></div>
+  </div>
+  <div class="sec"><label>บริการ / พอร์ตที่ต้องการตรวจ (กดเพื่อเพิ่ม)</label>
+    <div class="presets" id="presets"></div>
+    <div id="svcRows"></div>
+    <div class="hint">ตรวจแบบอ่านอย่างเดียว: เปิดการเชื่อมต่อ TCP แล้วปิดทันที ไม่มีการล็อกอินหรือแก้ไขใดๆ บนเซิร์ฟเวอร์</div>
+  </div>
+  <div class="mfoot">
+    <button class="btn danger" id="hDel" onclick="deleteHost()">ลบเครื่องนี้</button>
+    <span class="sp"></span>
+    <button class="btn" onclick="closeModals()">ยกเลิก</button>
+    <button class="btn primary" onclick="saveHost()">บันทึก</button>
+  </div>
+</div></div>
+
+<!-- group modal -->
+<div class="backdrop" id="groupModal"><div class="modal" style="width:520px">
+  <h2 id="gmTitle">เพิ่มกลุ่ม</h2>
+  <div class="oscards" id="gKinds"></div>
+  <div class="fg sec">
+    <div><label>ชื่อกลุ่ม / ชื่อเครื่อง Host</label><input id="gName" placeholder="เช่น ESXi-01 / Linux Servers"></div>
+    <div><label>IP ของ VM Host (ไม่บังคับ)</label><input id="gIp" placeholder="เช่น 192.168.10.5"></div>
+  </div>
+  <div class="hint">ถ้าใส่ IP ระบบจะ ping เครื่อง Host นี้ด้วย ถ้าล่ม หัวกลุ่มจะขอบแดง และเส้นไปเครื่องใต้กลุ่มทั้งหมดจะเป็นสีแดง</div>
+  <div class="mfoot">
+    <button class="btn danger" id="gDel" onclick="deleteGroup()">ลบกลุ่ม</button>
+    <span class="sp"></span>
+    <button class="btn" onclick="closeModals()">ยกเลิก</button>
+    <button class="btn primary" onclick="saveGroup()">บันทึก</button>
+  </div>
+</div></div>
+
+<!-- root modal -->
+<div class="backdrop" id="rootModal"><div class="modal" style="width:480px">
+  <h2>แก้ไขจุดศูนย์กลาง</h2>
+  <div class="fg"><div><label>ชื่อ</label><input id="rName"></div><div><label>รายละเอียด / IP (แสดงผลเท่านั้น)</label><input id="rIp"></div></div>
+  <div class="hint">ถ้าต้องการตรวจสอบ Core Switch ด้วย ให้เพิ่มเป็นเครื่องในกลุ่ม Network</div>
+  <div class="mfoot"><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="saveRoot()">บันทึก</button></div>
+</div></div>
+
+
+<!-- Server room: eWeLink / Sonoff -->
+<div class="backdrop" id="envModal"><div class="modal" style="width:900px">
+  <h2>🌡️ ห้อง Server · เชื่อมต่อ Sonoff ผ่าน eWeLink</h2>
+  <label class="chk big"><input type="checkbox" id="eEnabled"> เปิดใช้งาน (ดึงอุณหภูมิ/ความชื้น และสั่งเปิด-ปิดแอร์)</label>
+  <div class="hint" id="eStatus"></div>
+  <div class="sec"><label>ขั้นที่ 1 · App ID / App Secret จาก dev.ewelink.cc</label>
+    <div class="fg" style="grid-template-columns:1fr 1fr 140px">
+      <div><label>App ID</label><input id="eAppId" autocomplete="off"></div>
+      <div><label>App Secret</label><input id="eSecret" type="password" autocomplete="new-password"></div>
+      <div><label>ภูมิภาคบัญชี</label><select id="eRegion"><option value="as">Asia (as)</option><option value="eu">Europe (eu)</option><option value="us">America (us)</option><option value="cn">China (cn)</option></select></div>
+    </div>
+    <div class="hint">ตอนสร้าง App ที่ dev.ewelink.cc ให้ใส่ Redirect URL เป็น <code id="eRedirect"></code></div>
+  </div>
+  <div class="sec" id="eLoginSec"><label>ขั้นที่ 2 · เชื่อมบัญชี eWeLink (บัญชีเดียวกับในแอปมือถือ)</label>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn primary" onclick="envOauth()">🔗 เชื่อมบัญชีผ่านหน้า eWeLink (แนะนำ)</button>
+      <span class="dim" style="font-size:13px">หรือเข้าสู่ระบบด้วยรหัสผ่าน (ใช้ได้เฉพาะ App ที่ได้สิทธิ์ล็อกอินตรง)</span>
+    </div>
+    <div class="fg" style="grid-template-columns:90px 1fr 1fr auto;margin-top:10px;align-items:end">
+      <div><label>รหัสประเทศ</label><input id="eCC" value="+66"></div>
+      <div><label>อีเมล / เบอร์โทร</label><input id="eAcc" autocomplete="off"></div>
+      <div><label>รหัสผ่าน (ไม่ถูกเก็บ)</label><input id="ePass" type="password" autocomplete="new-password"></div>
+      <div><button class="btn" onclick="envLogin()">เข้าสู่ระบบ</button></div>
+    </div>
+  </div>
+  <div class="sec"><label>ขั้นที่ 3 · เลือกอุปกรณ์ที่จะแสดงบนหน้า Topology</label>
+    <div style="max-height:300px;overflow:auto"><table class="devtbl"><thead><tr><th>แสดง</th><th>อุปกรณ์</th><th>ค่าปัจจุบัน</th><th>ใช้เป็น</th><th>ชื่อที่แสดง</th><th>เตือน °C</th><th>วิกฤต °C</th><th>ความชื้นเกิน %</th><th>แจ้ง MOPH</th></tr></thead><tbody id="eDevs"></tbody></table></div>
+    <div class="hint">อุณหภูมิถึง "เตือน" = สีเหลือง · ถึง "วิกฤต" = สีแดง (บันทึกเหตุการณ์ในรายงาน) · ถ้าติ๊กแจ้ง MOPH จะส่งตามเงื่อนไขในหน้า 🔔 แจ้งเตือน</div>
+    <div class="fg" style="grid-template-columns:220px 1fr;margin-top:8px"><div><label>ดึงข้อมูลทุก (วินาที, ขั้นต่ำ 20)</label><input id="ePoll" type="number" min="20" max="3600"></div></div>
+  </div>
+  <div class="mfoot"><button class="btn" id="eLogout" onclick="envLogout()">ออกจากบัญชี eWeLink</button><button class="btn" onclick="envRefresh()">⟳ ดึงข้อมูลตอนนี้</button><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="saveEnv()">บันทึก</button></div>
+</div></div>
+
+
+<!-- PIN -->
+<div class="backdrop" id="pinModal"><div class="modal" style="width:460px">
+  <h2>🔒 PIN เข้าระบบ</h2>
+  <div class="fg" style="grid-template-columns:1fr">
+    <div><label>PIN เดิม</label><input id="pOld" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+    <div><label>PIN ใหม่ (ตัวเลข 6 หลัก)</label><input id="pNew" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+    <div><label>ยืนยัน PIN ใหม่</label><input id="pNew2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+  </div>
+  <div class="hint">เปลี่ยน PIN แล้ว ทุกจอที่เปิดค้างไว้จะต้องใส่ PIN ใหม่</div>
+  <div class="mfoot"><button class="btn" onclick="logout()">ออกจากระบบ</button><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="changePin()">เปลี่ยน PIN</button></div>
+</div></div>
+
+<!-- MOPH Alert settings -->
+<div class="backdrop" id="alertModal"><div class="modal" style="width:860px">
+  <h2>🔔 แจ้งเตือนผ่านหมอพร้อม (MOPH Alert / MOPH Notify)</h2>
+  <div class="hint" style="margin-top:-6px">เปิดใช้ช่องทางเดียวหรือทั้งสองช่องทางก็ได้ ทั้งสองใช้เงื่อนไขการแจ้งด้านล่างร่วมกัน</div>
+  <div class="chan"><div class="chanh"><label class="chk big"><input type="checkbox" id="aEnabled"> <span>📱 MOPH Alert <span class="dim">· ส่งเข้าแอปหมอพร้อม รายบุคคลตามเลขบัตรประชาชน</span></span></label>
+    <button class="btn" onclick="testAlert('alert')">📨 ทดสอบส่ง</button></div>
+  <div class="fg sec">
+    <div><label>Client ID (client-key)</label><input id="aKey" autocomplete="off" placeholder="วาง Client ID จาก CMS MOPH ALERTING"></div>
+    <div><label>Secret (secret-key)</label><input id="aSecret" type="password" autocomplete="new-password" placeholder="วาง Secret"></div>
+  </div>
+  <div class="hint" id="aKeyHint"></div>
+  <div class="sec"><label>ผู้รับแจ้งเตือน (เลขบัตรประชาชน 13 หลัก ใส่ได้หลายคน)</label>
+    <div id="aRecips"></div>
+    <div class="srow" style="grid-template-columns:1fr 1.2fr auto;margin-top:8px">
+      <input id="aRName" placeholder="ชื่อ (ไม่บังคับ) เช่น หัวหน้า IT">
+      <input id="aRCid" inputmode="numeric" maxlength="17" placeholder="เลขบัตรประชาชน 13 หลัก">
+      <button class="btn" onclick="addRecip()">＋ เพิ่มผู้รับ</button>
+    </div>
+  </div>
+  </div>
+  <div class="chan"><div class="chanh"><label class="chk big"><input type="checkbox" id="nEnabled"> <span>💬 MOPH Notify <span class="dim">· ส่งเข้ากลุ่ม LINE ผ่าน LINE OA หมอพร้อม</span></span></label>
+    <button class="btn" onclick="testAlert('notify')">📨 ทดสอบส่ง</button></div>
+    <div class="fg">
+      <div><label>client-key (CMS MOPH Notify › เมนูหน่วยบริการ)</label><input id="nKey" autocomplete="off"></div>
+      <div><label>secret-key</label><input id="nSecret" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="hint" id="nHint"></div>
+  </div>
+  <div class="hint">Client ID / Secret / เลขบัตร เก็บไว้ในไฟล์ config.json บนเครื่องนี้เท่านั้น หน้าเว็บจะแสดงแบบปิดบังบางส่วน และจะไม่ถูกใส่ในรายงานหรือไฟล์ส่งออก</div>
+  <div class="sec"><label>เงื่อนไขการแจ้ง</label>
+    <div class="opts">
+      <label class="chk"><input type="checkbox" id="aRed"> 🔴 แจ้งเมื่อเป็นสีแดง (ล่ม / บริการหยุด)</label>
+      <label class="chk"><input type="checkbox" id="aYellow"> 🟡 แจ้งเมื่อเป็นสีเหลือง (ช้า / มีบริการบางตัวหยุด)</label>
+      <label class="chk"><input type="checkbox" id="aRecov"> ✅ แจ้งเมื่อกลับมาปกติ</label>
+    </div>
+    <div class="fg" style="margin-top:10px">
+      <div><label>ต้องเจอสถานะเดิมติดกันกี่รอบก่อนแจ้ง (กันแจ้งหลอก)</label><input id="aConfirm" type="number" min="1" max="20"></div>
+      <div><label>แจ้งซ้ำทุกกี่นาที ถ้ายังไม่กลับมาปกติ (0 = ไม่แจ้งซ้ำ)</label><input id="aRepeat" type="number" min="0" max="1440"></div>
+    </div>
+    <div class="hint">ถ้ามีหลายเครื่องเปลี่ยนสถานะในรอบเดียวกัน จะรวมเป็นข้อความเดียว</div>
+  </div>
+  <div class="sec"><label>ประวัติการส่งล่าสุด</label><div id="aLog" class="alog"></div></div>
+  <div class="mfoot">
+    <span class="sp"></span>
+    <button class="btn" onclick="closeModals()">ปิด</button>
+    <button class="btn primary" onclick="saveAlert()">บันทึก</button>
+  </div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// signed out (or the PIN was changed on another screen): go to the PIN page
+const _fetch = window.fetch.bind(window);
+window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 401) { location.href = "/login"; throw new Error("login"); } return r; };
+const ICONS = {
+  linux:`<svg width="28" height="30" viewBox="0 0 28 30"><ellipse cx="14" cy="17" rx="9" ry="11" fill="#1f2937" stroke="#94a3b8" stroke-width=".8"/><ellipse cx="14" cy="20" rx="6" ry="7.5" fill="#f1f5f9"/><ellipse cx="14" cy="8" rx="6.5" ry="6.5" fill="#1f2937"/><circle cx="11.5" cy="7.5" r="1.7" fill="#fff"/><circle cx="16.5" cy="7.5" r="1.7" fill="#fff"/><circle cx="11.8" cy="7.8" r=".8" fill="#111"/><circle cx="16.2" cy="7.8" r=".8" fill="#111"/><path d="M11.5 10.6 14 12.3l2.5-1.7L14 9.8z" fill="#fbbf24"/><ellipse cx="8.5" cy="27.5" rx="4" ry="1.8" fill="#fbbf24"/><ellipse cx="19.5" cy="27.5" rx="4" ry="1.8" fill="#fbbf24"/></svg>`,
+  windows:`<svg width="26" height="26" viewBox="0 0 24 24"><path fill="#38bdf8" d="M2 4.3 10 3.2v8.1H2zM11 3l11-1.6v9.9H11zM2 12.4h8v8.1l-8-1.1zM11 12.4h11v9.9L11 20.8z"/></svg>`,
+  vm:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="1.7"><rect x="3" y="3" width="13" height="10" rx="2"/><rect x="8" y="8" width="13" height="10" rx="2" fill="#1e1b4b"/><path d="M11 21h7M14.5 18v3"/></svg>`,
+  docker:`<svg width="30" height="24" viewBox="0 0 30 24"><g fill="#38bdf8"><rect x="4" y="9" width="4" height="3.4" rx=".5"/><rect x="8.6" y="9" width="4" height="3.4" rx=".5"/><rect x="13.2" y="9" width="4" height="3.4" rx=".5"/><rect x="17.8" y="9" width="4" height="3.4" rx=".5"/><rect x="8.6" y="5" width="4" height="3.4" rx=".5"/><rect x="13.2" y="5" width="4" height="3.4" rx=".5"/><rect x="13.2" y="1" width="4" height="3.4" rx=".5"/></g><path d="M1.5 13.5h23c1.5-2 3.4-2.2 4.5-1.6-.6 1.5-1.8 2.2-3 2.3C24 20 19 22.5 12.5 22.5 6 22.5 2.5 19 1.5 13.5z" fill="#0ea5e9"/></svg>`,
+  network:`<svg width="28" height="26" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="1.7"><rect x="2" y="8" width="20" height="8" rx="2"/><path d="M6 12h.01M9 12h.01M12 12h.01M15 12h.01"/><path d="M18 12h1" stroke-linecap="round"/></svg>`,
+  other:`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.7"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></svg>`
+};
+const SWITCH_ICON = `<svg width="46" height="34" viewBox="0 0 46 34"><rect x="1" y="6" width="44" height="22" rx="4" fill="#0e1a33" stroke="#3b82f6" stroke-width="1.5"/><g fill="#22c55e">${[0,1,2,3,4,5,6,7].map(i=>`<rect x="${6+i*4.5}" y="12" width="3" height="3" rx=".5"/>`).join('')}</g><g fill="#3b82f6">${[0,1,2,3,4,5,6,7].map(i=>`<rect x="${6+i*4.5}" y="18" width="3" height="3" rx=".5"/>`).join('')}</g><circle cx="41" cy="13.5" r="1.2" fill="#22d3ee"/></svg>`;
+const OS_OPTS = [["linux","Linux"],["windows","Windows"],["vm","VM"],["docker","Docker Host"]];
+const KIND_OPTS = [["vm","VM / Hypervisor"],["linux","Linux"],["windows","Windows"],["docker","Docker"],["network","Network"],["other","อื่นๆ"]];
+const PRESET_CATS = [
+  ["ฐานข้อมูล", [["PgSQL",5432],["MySQL",3306],["MariaDB",3306],["SQL Server",1433],["Oracle",1521],["MongoDB",27017],["Redis",6379],["Elasticsearch",9200],["InfluxDB",8086]]],
+  ["Docker / VM", [["Docker API",2375],["Docker TLS",2376],["Portainer",9443],["Portainer HTTP",9000],["Kubernetes API",6443],["ESXi / vCenter",443],["ESXi Console",902],["Proxmox",8006],["Hyper-V WinRM",5985]]],
+  ["รีโมต / จัดการ", [["SSH",22],["RDP",3389],["Telnet",23],["VNC",5900],["WinRM HTTPS",5986],["Webmin",10000],["iLO / iDRAC",443]]],
+  ["เว็บ / แอป", [["HTTP",80],["HTTPS",443],["HTTP 8080",8080],["HTTPS 8443",8443],["Tomcat",8080],["Node / API 3000",3000],["Grafana",3000],["Zabbix Server",10051],["Zabbix Agent",10050]]],
+  ["Windows / ไฟล์", [["SMB",445],["NetBIOS",139],["AD LDAP",389],["LDAPS",636],["Kerberos",88],["Global Catalog",3268],["FTP",21],["SFTP",22],["NFS",2049]]],
+  ["เครือข่าย / อื่นๆ", [["DNS",53],["SMTP",25],["SMTP 587",587],["IMAP",143],["POP3",110],["HL7 / MLLP",2575],["DICOM (PACS)",104],["DICOM 11112",11112],["Printer",9100]]],
+];
+const PRESETS = PRESET_CATS.flatMap(([c, items]) => items);
+const STATE_TXT = {green:"ONLINE",yellow:"WARNING",red:"DOWN",pending:"CHECKING"};
+
+let S = null, editHostId = null, editGroupId = null, selOs = "linux", selKind = "vm", svcDraft = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(method, url, body){
+  const r = await fetch(url, {method, headers:{"Content-Type":"application/json"}, body: body ? JSON.stringify(body) : undefined});
+  const j = await r.json().catch(()=>({}));
+  if (!r.ok){ toast(j.error || "เกิดข้อผิดพลาด"); throw new Error(j.error); }
+  return j;
+}
+function toast(t){ const e=$("toast"); e.textContent=t; e.style.display="block"; clearTimeout(e._t); e._t=setTimeout(()=>e.style.display="none",2600); }
+
+async function refresh(){
+  try{
+    const r = await fetch("/api/state", {cache:"no-store"});
+    S = await r.json();
+    render();
+  }catch(e){ $("lastcheck").textContent = "⚠ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"; }
+}
+
+function hostStatus(h){ return S.status[h.id] || null; }
+function hostState(h){ const st = hostStatus(h); return st ? st.state : "pending"; }
+function worst(states){ return states.includes("red") ? "red" : states.includes("yellow") ? "yellow" : states.includes("pending") ? "pending" : "green"; }
+
+function render(){
+  $("title").textContent = S.settings.title || "Server Topology Monitor";
+  document.title = S.settings.title || "Server Topology Monitor";
+  // counts
+  let hc={green:0,yellow:0,red:0}, sc={green:0,yellow:0,red:0}, last=0;
+  S.groups.forEach(g=>g.hosts.forEach(h=>{
+    const st = hostStatus(h); if(!st) return;
+    hc[st.state]++; last=Math.max(last, st.checked);
+    h.services.forEach(s=>{ const r=st.services[s.id]; if(r) sc[r.state]++; });
+  }));
+  S.groups.forEach(g=>{ const st = g.ip && S.status["grp:"+g.id]; if(st){ hc[st.state]++; last=Math.max(last, st.checked); } });
+  $("sHg").textContent=hc.green; $("sHy").textContent=hc.yellow; $("sHr").textContent=hc.red;
+  $("sSg").textContent=sc.green; $("sSy").textContent=sc.yellow; $("sSr").textContent=sc.red;
+  $("sHrBox").classList.toggle("on", hc.red>0); $("sSrBox").classList.toggle("on", sc.red>0);
+  $("lastcheck").textContent = last ? `ตรวจล่าสุด ${fmtTime(last)} · ทุก ${S.settings.interval_sec} วินาที` : "กำลังตรวจสอบ…";
+
+  $("root").innerHTML = `${SWITCH_ICON}<div><div class="nm">${esc(S.root.name||"Core Switch")}</div><div class="sub">${esc(S.root.ip||"Core Network")}</div></div>`;
+  renderEnv();
+
+  const q = SEARCH.trim().toLowerCase(), compact = isCompact();
+  const availH = Math.max(260, $("canvasWrap").clientHeight / Math.min(1, ZOOM) - (isCompact() ? 290 : 330));
+  const rowH = compact ? 36 : 150, maxCols = compact ? 5 : 3;
+  $("canvas").classList.toggle("cmpv", compact);
+  let badCount = 0, shown = 0, total = 0;
+  const parts = S.groups.map(g=>{
+    const states = g.hosts.map(hostState);
+    const gst = g.ip ? (S.status["grp:"+g.id] || null) : null;
+    const gSelf = g.ip ? (gst ? gst.state : "pending") : null;   // state of the VM host itself
+    const gs = gSelf ? worst([gSelf, ...states]) : (g.hosts.length ? worst(states) : "green");
+    const cnt = {green:0,yellow:0,red:0}; states.forEach(s=>cnt[s]!=null&&cnt[s]++);
+    badCount += cnt.yellow + cnt.red + (gSelf==="red"||gSelf==="yellow" ? 1 : 0);
+    total += g.hosts.length;
+    // filters
+    const gMatch = q && (g.name+" "+(g.ip||"")).toLowerCase().includes(q);
+    let hosts = g.hosts;
+    if (q && !gMatch) hosts = hosts.filter(h=>matchHost(h,q));
+    if (VIEW.problems) hosts = hosts.filter(h=>hostState(h)!=="green");
+    const selfBad = gSelf && gSelf!=="green";
+    if (q && !gMatch && !hosts.length) return null;
+    if (VIEW.problems && !hosts.length && !selfBad) return null;
+    shown += hosts.length;
+    const collapsed = !!VIEW.collapsed[g.id] && !q && !VIEW.problems;
+    const rows = Math.max(3, Math.floor(availH / rowH));
+    const cols = collapsed ? 1 : Math.min(maxCols, Math.max(1, Math.ceil(hosts.length / rows)));
+    return {g, gs, gSelf, gst, cnt, hosts, collapsed, cols, filtered: q || VIEW.problems};
+  }).filter(Boolean);
+  // one column width for every group, shrunk so as many groups as possible fit one row
+  const autofit = isAutofit();
+  if (autofit) allocCols(parts, compact);
+  const units = parts.reduce((a,p)=>a+p.cols,0) || 1;
+  const availW = $("canvasWrap").clientWidth / Math.min(1, ZOOM) - 60 - 30*parts.length - parts.reduce((a,p)=>a+26+(p.cols-1)*28,0) - 150;
+  const colW = autofit ? (compact ? 230 : 300) : compact ? Math.max(175, Math.min(250, Math.floor(availW/units))) : Math.max(270, Math.min(350, Math.floor(availW/units)));
+
+  $("groups").innerHTML = parts.map(({g, gs, gSelf, gst, cnt, hosts, collapsed, cols, filtered})=>{
+    const width = Math.max(compact ? 0 : 320, cols*colW + (cols-1)*24 + 24);
+    let gipTxt = "";
+    if (g.ip){
+      const pm = gst ? (gst.ping.ok ? `${gst.ping.ms} ms` : (gst.reachable ? "ICMP ถูกบล็อก" : "DOWN")) : "กำลังตรวจ";
+      gipTxt = `<div class="gip"><span class="dot ${gSelf}"></span>${esc(g.ip)} · <span class="lbl ${gSelf}" style="font-weight:600">${pm}</span></div>`;
+    }
+    const nrows = Math.ceil(hosts.length / cols);
+    const body = collapsed
+      ? `<div class="gsum" onclick="toggleGroup('${g.id}')"><div class="t">ย่ออยู่ · <b style="color:var(--green)">${cnt.green} ปกติ</b> · <b style="color:var(--yellow)">${cnt.yellow} เตือน</b> · <b style="color:var(--red)">${cnt.red} ล่ม</b> · กดเพื่อขยาย</div>
+           <div class="dots">${g.hosts.map(h=>`<span class="dot ${hostState(h)}" title="${esc(h.name)} (${esc(h.ip)})" onclick="event.stopPropagation();openHost('${h.id}')"></span>`).join("")}</div></div>`
+      : `<div class="hosts ${compact?"cmp":""}" style="grid-template-columns:repeat(${cols},${colW}px);grid-template-rows:repeat(${nrows},auto)">${hosts.map(h=>compact?hostCompact(h):hostCard(h)).join("")}</div>
+         ${filtered ? (hosts.length < g.hosts.length ? `<div class="addwrap"><div class="addhost" style="cursor:default">ซ่อนอยู่ ${g.hosts.length-hosts.length} เครื่อง (ตามตัวกรอง)</div></div>` : "")
+                    : autofit ? "" : `<div class="addwrap"><div class="addhost" onclick="openHost(null,'${g.id}')">${compact ? "＋ เพิ่มเครื่อง" : "＋ เพิ่ม VM / Linux / Windows"}</div></div>`}`;
+    return `<div class="group" style="width:${width}px" data-g="${g.id}" data-state="${gs}" data-self="${gSelf||""}">
+      <div class="ghead ${gSelf==="red"||gSelf==="yellow"?gSelf:""}">
+        <div class="gi">${ICONS[g.kind]||ICONS.other}</div>
+        <div style="min-width:0;flex:1"><div class="gn">${esc(g.name)}</div>${gipTxt}
+          <div class="gc">${g.hosts.length} เครื่อง · <b style="color:var(--green)">${cnt.green}</b> / <b style="color:var(--yellow)">${cnt.yellow}</b> / <b style="color:var(--red)">${cnt.red}</b></div></div>
+        <div class="acts"><button class="ibtn col" title="${collapsed?"ขยายกลุ่ม":"ย่อกลุ่ม"}" onclick="toggleGroup('${g.id}')">${collapsed?"▸":"▾"}</button>
+          <button class="ibtn add" title="เพิ่มเครื่องในกลุ่มนี้" onclick="openHost(null,'${g.id}')">＋</button>
+          <button class="ibtn" title="แก้ไขกลุ่ม" onclick="openGroup('${g.id}')">✎</button></div>
+      </div>${body}</div>`;
+  }).join("") + (SEARCH || VIEW.problems ? (parts.length ? "" : `<div class="addgroup" style="width:360px;cursor:default">${VIEW.problems && !SEARCH ? "✓ ทุกเครื่องทำงานปกติ" : "ไม่พบเครื่องที่ค้นหา"}</div>`)
+       : autofit ? "" : `<div class="addgroup" onclick="openGroup()">＋ เพิ่มกลุ่มใหม่<br><small style="color:var(--dim)">เช่น VMware, Hyper-V, Docker</small></div>`);
+  // wrap groups onto a new row instead of running off the right edge
+  $("groups").style.flexWrap = autofit ? "nowrap" : "wrap";
+  $("groups").style.maxWidth = autofit ? "none" : Math.max(700, $("canvasWrap").clientWidth / Math.min(1, ZOOM) - 60) + "px";
+  $("groups").style.margin = "0 auto";
+  applyFit(autofit);
+  $("vFit").classList.toggle("on", autofit);
+  const noside = VIEW.hideSide !== false;     // hidden by default: the topology gets the whole width
+  document.body.classList.toggle("noside", noside);
+  $("vSide").classList.toggle("on", !noside);
+  const recent = S.events.filter(e=>Date.now()/1000 - e.t < 6*3600).slice(0,3);
+  $("miniEv").innerHTML = recent.map(e=>`<div><span class="dot ${e.level}" style="animation:none"></span><span class="tm">${fmtTime(e.t)}</span>${esc(e.text)}</div>`).join("");
+  $("miniEv").style.display = noside && recent.length ? "" : "none";
+  $("badCnt").textContent = badCount; $("badCnt").style.display = badCount ? "" : "none";
+  $("fAll").classList.toggle("on", !VIEW.problems); $("fBad").classList.toggle("on", !!VIEW.problems);
+  $("vNorm").classList.toggle("on", !compact); $("vCmp").classList.toggle("on", compact);
+  $("tinfo").textContent = (SEARCH || VIEW.problems) ? `แสดง ${shown} จาก ${total} เครื่อง` : `${total} เครื่อง · ${S.groups.length} กลุ่ม`;
+
+  // events
+  $("events").innerHTML = S.events.length ? S.events.map(e=>`<div class="ev"><span class="tm">${fmtTime(e.t)}</span><span class="dot ${e.level}" style="animation:none"></span><span>${esc(e.text)}</span></div>`).join("")
+    : `<div class="empty">ยังไม่มีเหตุการณ์ (จะแสดงเมื่อสถานะเปลี่ยน)</div>`;
+  requestAnimationFrame(drawLinks);
+}
+
+function hostCard(h){
+  const st = hostStatus(h), state = st ? st.state : "pending";
+  const down = st && !st.reachable;
+  let ms = "—";
+  if (st){ ms = st.ping.ok ? `${st.ping.ms} ms` : (st.reachable ? "ICMP ถูกบล็อก" : "ไม่ตอบสนอง"); }
+  const svcs = h.services.length ? `<div class="svcs">${h.services.map(s=>{
+      const r = st && st.services[s.id]; const ss = down ? "red" : (r ? r.state : "pending");
+      const tip = r ? (r.ms!=null ? `${r.ms} ms` : `ไม่ตอบสนอง ${r.fails} ครั้ง`) : "กำลังตรวจ";
+      return `<div class="svc ${ss}" title="${esc(s.name)} :${s.port} · ${tip}"><span class="dot ${ss}"></span><span class="sn">${esc(s.name)}</span><span class="sp">${s.port}</span></div>`;
+    }).join("")}</div>` : `<div class="nosvc">ตรวจเฉพาะ ping (ยังไม่ได้เพิ่มพอร์ต)</div>`;
+  return `<div class="host ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')">
+    <div class="hacts"><button class="ibtn" title="แก้ไข" onclick="event.stopPropagation();openHost('${h.id}')">✎</button></div>
+    <div class="htop"><div class="hi">${ICONS[h.os]||ICONS.other}</div>
+      <div class="hbody"><div class="hn">${esc(h.name)}</div>
+        <div class="hip">${esc(h.ip)}${state==="green" ? ` <span class="msi">· ${ms}</span>` : ""} ${h.note?`<span class="badge">${esc(h.note)}</span>`:""}</div></div>
+      ${state==="green" ? `<span class="okdot" title="ONLINE"></span>` : `<div class="hstate"><div class="lbl ${state}">● ${STATE_TXT[state]}</div><div class="ms">${ms}</div></div>`}
+    </div>${svcs}</div>`;
+}
+
+function hostCompact(h){
+  const st = hostStatus(h), state = st ? st.state : "pending", down = st && !st.reachable;
+  const ms = st ? (st.ping.ok ? `${st.ping.ms} ms` : (st.reachable ? "ICMP ถูกบล็อก" : "ไม่ตอบสนอง")) : "กำลังตรวจ";
+  const dots = h.services.map(s=>{
+    const r = st && st.services[s.id], ss = down ? "red" : (r ? r.state : "pending");
+    return `<span class="dot ${ss}" title="${esc(s.name)} :${s.port}${r && r.ms!=null ? " · "+r.ms+" ms" : ""}"></span>`;
+  }).join("");
+  return `<div class="host cmp ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')"
+      title="${esc(h.name)} · ${esc(h.ip)} · ${STATE_TXT[state]} · ${ms}${h.note?" · "+esc(h.note):""}">
+    <div class="hi">${ICONS[h.os]||ICONS.other}</div>
+    <div class="cb"><div class="hn">${esc(h.name)}</div></div>
+    <div class="sdots">${dots || `<span class="dot ${state}"></span>`}</div></div>`;
+}
+/* ---------- auto layout: pick columns per group so the tree uses the whole screen, then scale it up/down to fit ---------- */
+function isAutofit(){ return VIEW.autofit !== false; }
+function estHostH(h, compact){
+  if (compact) return 36;
+  const n = h.services.length;
+  // header 40 + padding 20 (+ chip rows): chips wrap inside the ~276px card body
+  let rows = n ? 1 : 0, x = 0;
+  h.services.forEach(sv=>{ const w = 42 + 7.2*(sv.name.length + String(sv.port).length); if (x && x + w > 276){ rows++; x = 0; } x += w + 6; });
+  return 62 + (n ? 18 + rows*26 : 22) + 12;
+}
+function estGroupH(p, c, compact){
+  if (p.collapsed) return 150;
+  const n = p.hosts.length; if (!n) return 90;
+  const rows = Math.ceil(n/c); let H = 0;
+  for (let r=0; r<rows; r++){ let m = 0; for (let k=r; k<n; k+=rows) m = Math.max(m, estHostH(p.hosts[k], compact)); H += m; }
+  return H + 95;
+}
+function allocCols(parts, compact){
+  const wrap = $("canvasWrap"), availW = wrap.clientWidth - 60, availH = wrap.clientHeight - 40;
+  const colW = compact ? 230 : 300;
+  const gw = c => Math.max(compact ? 0 : 320, c*colW + (c-1)*24 + 24);
+  let cols = parts.map(()=>1), best = null;
+  for (let it=0; it<40; it++){
+    const W = cols.reduce((a,c)=>a+gw(c)+24, 0) + 40;
+    const hs = parts.map((p,i)=>estGroupH(p, cols[i], compact));
+    const H = Math.max(...hs, 100) + 190;
+    const sc = Math.min(availW/W, availH/H);
+    if (!best || sc > best.sc + 0.001) best = {sc, cols:[...cols]};
+    // give one more column to the tallest group that can still use it
+    let idx = -1, hm = -1;
+    parts.forEach((p,i)=>{ if (!p.collapsed && cols[i] < p.hosts.length && hs[i] > hm){ hm = hs[i]; idx = i; } });
+    if (idx < 0) break;
+    cols[idx]++;
+  }
+  parts.forEach((p,i)=>p.cols = best.cols[i]);
+}
+let FIT = 1;
+function applyFit(autofit){
+  const cv = $("canvas"), wrap = $("canvasWrap");
+  if (!autofit){ FIT = 1; cv.style.zoom = ZOOM; cv.style.minWidth = ""; cv.style.minHeight = ""; return; }
+  cv.style.zoom = 1; cv.style.minWidth = "0"; cv.style.minHeight = "0";
+  const g = $("groups"), cw = g.scrollWidth + 60, ch = g.offsetTop + g.offsetHeight + 30;
+  FIT = Math.max(0.45, Math.min(1.6, (wrap.clientWidth - 4) / cw, (wrap.clientHeight - 4) / ch));
+  const z = FIT * ZOOM;
+  cv.style.zoom = z;
+  cv.style.minWidth = `calc(${wrap.clientWidth}px / ${z})`; cv.style.minHeight = `calc(${wrap.clientHeight}px / ${z})`;
+}
+function matchHost(h, q){
+  return [h.name, h.ip, h.note, h.os, ...h.services.map(s=>s.name+" "+s.port)].join(" ").toLowerCase().includes(q);
+}
+/* view options, remembered in this browser */
+let VIEW = Object.assign({compact:null, problems:false, collapsed:{}}, JSON.parse(localStorage.getItem("view")||"{}"));
+let SEARCH = "";
+function isCompact(){
+  if (VIEW.compact !== null && VIEW.compact !== undefined) return VIEW.compact;
+  return S ? S.groups.reduce((a,g)=>a+g.hosts.length,0) > 45 : false;   // auto: many servers -> compact
+}
+function saveView(){ localStorage.setItem("view", JSON.stringify(VIEW)); }
+function setView(k, v){ VIEW[k] = v; saveView(); render(); }
+function toggleGroup(id){ VIEW.collapsed[id] = !VIEW.collapsed[id]; saveView(); render(); }
+function collapseAll(on){ VIEW.collapsed = {}; if (on) S.groups.forEach(g=>VIEW.collapsed[g.id]=true); saveView(); render(); }
+$("q").addEventListener("input", e=>{ SEARCH = e.target.value; render(); });
+$("q").addEventListener("keydown", e=>{ if (e.key==="Escape"){ e.target.value=""; SEARCH=""; render(); e.target.blur(); } });
+document.addEventListener("keydown", e=>{ if (e.key==="/" && document.activeElement.tagName!=="INPUT"){ e.preventDefault(); $("q").focus(); } });
+
+const COLORS = {green:"#22c55e", yellow:"#f5b400", red:"#ef4444", pending:"#475569"};
+function drawLinks(){
+  const svg = $("links"), cv = $("canvas"), cr = cv.getBoundingClientRect();
+  svg.setAttribute("width", cv.scrollWidth); svg.setAttribute("height", cv.scrollHeight);
+  // rects are in screen pixels; convert back to the canvas' own (unzoomed) coordinates
+  const z = cr.width / cv.offsetWidth || 1;
+  const rel = el => { const r = el.getBoundingClientRect(); return {x:(r.left-cr.left)/z, y:(r.top-cr.top)/z, w:r.width/z, h:r.height/z}; };
+  const root = rel($("root"));
+  const rx = root.x + root.w/2, ry = root.y + root.h;
+  let out = "";
+  const path = (d, state) => {
+    const c = COLORS[state] || COLORS.pending;
+    const cls = state==="green" ? "flow" : "";
+    const dash = state==="red" ? 'stroke-dasharray="8 6"' : "";
+    return `<path d="${d}" fill="none" stroke="${c}" stroke-opacity=".22" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="${d}" fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="${cls}" ${dash}/>`;
+  };
+  let trunks = "";
+  document.querySelectorAll(".group").forEach(gEl=>{
+    const gh = rel(gEl.querySelector(".ghead")), gs = gEl.dataset.state;
+    const gx = gh.x + gh.w/2, k = (gh.y - ry) * .55;
+    out += path(`M${rx},${ry} C${rx},${ry+k} ${gx},${gh.y-k} ${gx},${gh.y}`, gs);
+    const ty = gh.y + gh.h;
+    const selfDown = gEl.dataset.self === "red";
+    const hosts = [...gEl.querySelectorAll(".host")];
+    if (!hosts.length) return;
+    const colsMap = new Map();     // hosts grouped by column (same left x)
+    hosts.forEach(hEl=>{
+      const h = rel(hEl), key = Math.round(h.x);
+      if (!colsMap.has(key)) colsMap.set(key, []);
+      colsMap.get(key).push({h, y: h.y + Math.min(32, h.h/2), st: hEl.dataset.state});
+    });
+    colsMap.forEach((ys, x)=>{
+      const tx = x - 13, last = ys[ys.length-1].y, r = Math.min(10, ys[0].h.h/3);
+      trunks += `<path d="M${tx},${ty} V${last-r}" fill="none" stroke="${selfDown?"#ef4444":"#35527f"}" stroke-width="2.4" stroke-linecap="round" ${selfDown?'stroke-dasharray="8 6"':""}/>`;
+      ys.forEach(({h,y,st})=>{ out += path(`M${tx},${y-r} Q${tx},${y} ${tx+r},${y} H${h.x}`, selfDown ? "red" : st); });
+    });
+  });
+  out = trunks + out;
+  svg.innerHTML = out;
+}
+window.addEventListener("resize", ()=>{ if (S) render(); });
+
+/* ---------- host modal ---------- */
+function openHost(hid, gid){
+  editHostId = hid;
+  let h = null, g = null;
+  if (hid) S.groups.forEach(x=>x.hosts.forEach(y=>{ if(y.id===hid){h=y;g=x;} }));
+  g = g || S.groups.find(x=>x.id===gid) || S.groups[0];
+  if (!g){ toast("กรุณาเพิ่มกลุ่มก่อน"); return openGroup(); }
+  $("hmTitle").textContent = h ? `แก้ไข ${h.name}` : `เพิ่มเครื่องใน "${g.name}"`;
+  $("hName").value = h ? h.name : ""; $("hIp").value = h ? h.ip : ""; $("hNote").value = h ? (h.note||"") : "";
+  selOs = h ? h.os : ({linux:"linux",windows:"windows",docker:"docker"}[g.kind] || "linux");
+  $("hGroup").innerHTML = S.groups.map(x=>`<option value="${x.id}" ${x.id===g.id?"selected":""}>${esc(x.name)}</option>`).join("");
+  svcDraft = h ? h.services.map(s=>({...s})) : [];
+  $("hDel").style.display = h ? "" : "none";
+  renderOs(); renderSvc();
+  let idx = 0;
+  $("presets").innerHTML = PRESET_CATS.map(([cat, items])=>`<div class="pcat"><div class="pcl">${cat}</div><div class="pch">`+
+      items.map(p=>`<span class="chip" onclick="addPreset(${idx++})">＋ ${p[0]} <span style="color:var(--dim)">${p[1]}</span></span>`).join("")+`</div></div>`).join("")
+    + `<div class="pcat"><div class="pcl"></div><div class="pch"><span class="chip" style="border-color:#3b82f6;color:#93c5fd" onclick="addPreset(-1)">＋ กำหนดพอร์ตเอง</span></div></div>`;
+  $("hostModal").classList.add("show"); setTimeout(()=>$("hName").focus(), 50);
+}
+function renderOs(){
+  $("osCards").innerHTML = OS_OPTS.map(([k,l])=>`<div class="oscard ${k===selOs?"sel":""}" onclick="selOs='${k}';renderOs()">${ICONS[k]}${l}</div>`).join("");
+}
+function renderSvc(){
+  $("svcRows").innerHTML = svcDraft.map((s,i)=>`<div class="srow">
+    <input value="${esc(s.name)}" placeholder="ชื่อบริการ" oninput="svcDraft[${i}].name=this.value">
+    <input value="${s.port}" type="number" min="1" max="65535" placeholder="Port" oninput="svcDraft[${i}].port=this.value">
+    <button class="ibtn" title="ลบ" onclick="svcDraft.splice(${i},1);renderSvc()">✕</button></div>`).join("");
+}
+function addPreset(i){
+  const p = i>=0 ? PRESETS[i] : ["Service", ""];
+  if (i>=0 && svcDraft.some(s=>+s.port===p[1] && s.name===p[0])) return toast(`มี ${p[0]} อยู่แล้ว`);
+  svcDraft.push({name:p[0], port:p[1], type:"custom"}); renderSvc();
+}
+async function saveHost(){
+  const body = {name:$("hName").value.trim(), ip:$("hIp").value.trim(), note:$("hNote").value.trim(), os:selOs,
+    services: svcDraft.filter(s=>s.port).map(s=>({...s, port:+s.port})), group:$("hGroup").value};
+  if (!body.name || !body.ip) return toast("กรุณาใส่ชื่อเครื่องและ IP");
+  try{
+    if (editHostId) await api("PUT", `/api/hosts/${editHostId}`, body);
+    else await api("POST", `/api/groups/${body.group}/hosts`, body);
+    closeModals(); toast("บันทึกแล้ว กำลังตรวจสอบ…"); refresh(); setTimeout(refresh, 2500);
+  }catch(e){}
+}
+async function deleteHost(){
+  if (!confirm("ลบเครื่องนี้ออกจากหน้าจอ?")) return;
+  try{ await api("DELETE", `/api/hosts/${editHostId}`); closeModals(); refresh(); }catch(e){}
+}
+/* ---------- group modal ---------- */
+function openGroup(gid){
+  editGroupId = gid || null;
+  const g = gid ? S.groups.find(x=>x.id===gid) : null;
+  $("gmTitle").textContent = g ? "แก้ไขกลุ่ม" : "เพิ่มกลุ่ม";
+  $("gName").value = g ? g.name : ""; $("gIp").value = g ? (g.ip||"") : ""; selKind = g ? g.kind : "vm";
+  $("gDel").style.display = g ? "" : "none";
+  renderKinds(); $("groupModal").classList.add("show"); setTimeout(()=>$("gName").focus(), 50);
+}
+function renderKinds(){
+  $("gKinds").style.gridTemplateColumns = "repeat(3,1fr)";
+  $("gKinds").innerHTML = KIND_OPTS.map(([k,l])=>`<div class="oscard ${k===selKind?"sel":""}" onclick="selKind='${k}';renderKinds()">${ICONS[k]}${l}</div>`).join("");
+}
+async function saveGroup(){
+  const body = {name:$("gName").value.trim(), ip:$("gIp").value.trim(), kind:selKind};
+  if (!body.name) return toast("กรุณาใส่ชื่อกลุ่ม");
+  try{
+    if (editGroupId) await api("PUT", `/api/groups/${editGroupId}`, body); else await api("POST", "/api/groups", body);
+    closeModals(); refresh();
+  }catch(e){}
+}
+async function deleteGroup(){
+  const g = S.groups.find(x=>x.id===editGroupId);
+  if (!confirm(`ลบกลุ่ม "${g.name}" และเครื่องทั้งหมด ${g.hosts.length} เครื่องในกลุ่ม?`)) return;
+  try{ await api("DELETE", `/api/groups/${editGroupId}`); closeModals(); refresh(); }catch(e){}
+}
+/* ---------- root ---------- */
+function openRoot(){ $("rName").value = S.root.name||""; $("rIp").value = S.root.ip||""; $("rootModal").classList.add("show"); }
+async function saveRoot(){ try{ await api("PUT","/api/root",{name:$("rName").value, ip:$("rIp").value}); closeModals(); refresh(); }catch(e){} }
+
+/* ---------- MOPH Alert settings ---------- */
+let ALERT = null, alertAdd = [], alertRemove = [];
+async function loadAlert(){ ALERT = await (await fetch("/api/alert", {cache:"no-store"})).json(); $("alertBtn").classList.toggle("on", !!(ALERT.enabled || ALERT.notify_enabled)); return ALERT; }
+function validCid(c){ if(!/^\d{13}$/.test(c)) return false; let t=0; for(let i=0;i<12;i++) t+= +c[i]*(13-i); return (11 - t%11)%10 === +c[12]; }
+async function openAlert(){
+  await loadAlert(); alertAdd = []; alertRemove = [];
+  $("aEnabled").checked = ALERT.enabled; $("aKey").value = ""; $("aSecret").value = "";
+  $("aKey").placeholder = ALERT.client_key ? `ตั้งค่าแล้ว (${ALERT.client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง Client ID จาก CMS MOPH ALERTING";
+  $("aSecret").placeholder = ALERT.secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง Secret";
+  $("aKeyHint").textContent = `ส่งไปที่ ${ALERT.url}`;
+  $("nEnabled").checked = ALERT.notify_enabled; $("nKey").value = ""; $("nSecret").value = "";
+  $("nKey").placeholder = ALERT.notify_client_key ? `ตั้งค่าแล้ว (${ALERT.notify_client_key}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "วาง client-key จาก CMS MOPH Notify";
+  $("nSecret").placeholder = ALERT.notify_secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "วาง secret-key";
+  $("nHint").textContent = `ส่งไปที่ ${ALERT.notify_url} · ข้อความจะเข้ากลุ่ม LINE ที่ผูกไว้กับหน่วยบริการใน CMS MOPH Notify (ไม่ต้องใส่เลขบัตร)`;
+  $("aRed").checked = ALERT.on_red; $("aYellow").checked = ALERT.on_yellow; $("aRecov").checked = ALERT.on_recovery;
+  $("aConfirm").value = ALERT.confirm_checks; $("aRepeat").value = ALERT.repeat_min;
+  renderRecips(); renderAlertLog();
+  $("alertModal").classList.add("show");
+}
+function renderRecips(){
+  const rows = ALERT.recipients.map((r,i)=>alertRemove.includes(i) ? "" :
+      `<div class="recip"><span>${esc(r.name || "(ไม่ระบุชื่อ)")}</span><span class="cid">${esc(r.cid)}</span><button class="ibtn" title="ลบ" onclick="alertRemove.push(${i});renderRecips()">✕</button></div>`)
+    .concat(alertAdd.map((r,i)=>`<div class="recip"><span>${esc(r.name || "(ไม่ระบุชื่อ)")} <span class="badge">ใหม่</span></span><span class="cid">${r.cid[0]}-xxxx-xxxxx-${r.cid.slice(10,12)}-${r.cid[12]}</span><button class="ibtn" onclick="alertAdd.splice(${i},1);renderRecips()">✕</button></div>`));
+  $("aRecips").innerHTML = rows.join("") || `<div class="hint" style="margin:0 0 6px">ยังไม่มีผู้รับ</div>`;
+}
+function addRecip(){
+  const cid = $("aRCid").value.replace(/\D/g,"");
+  if (!validCid(cid)) return toast("เลขบัตรประชาชนไม่ถูกต้อง (ตรวจหลักสุดท้ายแล้วไม่ผ่าน)");
+  alertAdd.push({name:$("aRName").value.trim(), cid}); $("aRName").value = ""; $("aRCid").value = ""; renderRecips();
+}
+function renderAlertLog(){
+  $("aLog").innerHTML = (ALERT.log||[]).map(l=>`<div><span class="dim">${fmtTime(l.t)}</span><span>${l.ok?"✅":"❌"}</span><span>${esc(l.summary)} <span class="dim">${esc(l.detail)}</span></span></div>`).join("") || `<div class="dim">ยังไม่มีการส่ง</div>`;
+}
+async function saveAlert(silent){
+  if ($("aRCid").value.trim()) addRecip();
+  const body = {enabled:$("aEnabled").checked, on_red:$("aRed").checked, on_yellow:$("aYellow").checked, on_recovery:$("aRecov").checked,
+    confirm_checks:+$("aConfirm").value||2, repeat_min:+$("aRepeat").value||0, add:alertAdd, remove:alertRemove};
+  if ($("aKey").value.trim()) body.client_key = $("aKey").value.trim();
+  if ($("aSecret").value.trim()) body.secret_key = $("aSecret").value.trim();
+  body.notify_enabled = $("nEnabled").checked;
+  if ($("nKey").value.trim()) body.notify_client_key = $("nKey").value.trim();
+  if ($("nSecret").value.trim()) body.notify_secret_key = $("nSecret").value.trim();
+  try{
+    const r = await api("PUT", "/api/alert", body);
+    ALERT = r; alertAdd = []; alertRemove = []; $("aKey").value = ""; $("aSecret").value = ""; $("nKey").value = ""; $("nSecret").value = "";
+    $("alertBtn").classList.toggle("on", !!(ALERT.enabled || ALERT.notify_enabled));
+    if (r.errors && r.errors.length) toast(r.errors[0]); else if (!silent) { toast("บันทึกการตั้งค่าแจ้งเตือนแล้ว"); closeModals(); }
+    return true;
+  }catch(e){ return false; }
+}
+async function testAlert(channel){
+  if (!(await saveAlert(true))) return;
+  toast("กำลังส่งข้อความทดสอบ…");
+  try{
+    const r = await api("POST", "/api/alert/test", {channel});
+    toast(r.ok ? (channel === "notify" ? "ส่งสำเร็จ ✅ ตรวจดูในกลุ่ม LINE" : "ส่งสำเร็จ ✅ ตรวจดูในแอปหมอพร้อม") : "ส่งไม่สำเร็จ: " + r.detail);
+  }catch(e){}
+  await loadAlert(); renderAlertLog(); openAlert();
+}
+
+
+/* ---------- server room (eWeLink / Sonoff) ---------- */
+let ENV = null;
+function tempClass(d){ if (d.temp == null) return ""; return d.temp >= d.temp_crit ? "red" : d.temp >= d.temp_warn ? "yellow" : "green"; }
+function renderEnv(){
+  const env = S.env || {devices:[]}, L = [], R = [];
+  env.devices.forEach(d=>{
+    const sensor = d.role !== "switch", sw = d.role !== "sensor" && (d.switch || d.outlets);
+    const st = d.online ? (sensor ? d.state : "green") : "yellow";
+    let h = `<div class="envc ${st==="green"?"":st} ${d.online?"":"off"}" title="${esc(d.desc||"")}">
+      <div class="et">${sensor ? "🌡️" : "❄️"} ${esc(d.label)} <span class="dot ${st}"></span></div>`;
+    if (sensor){
+      h += `<div class="ev2"><div class="tp ${tempClass(d)}">${d.temp==null?"–":d.temp.toFixed(1)}<small>°C</small></div>${d.hum==null?"":`<div class="hm">💧 ${Math.round(d.hum)}%</div>`}</div>`;
+      if (d.online && st !== "green" && d.desc) h += `<div class="ed">${esc(d.desc)}</div>`;
+    }
+    if (!d.online) h += `<div class="ed">อุปกรณ์ออฟไลน์</div>`;
+    if (sw){
+      const outs = d.outlets ? d.outlets.slice(0,1) : [{outlet:null, on:d.switch==="on"}];
+      outs.forEach(o=>{
+        if (!sensor) h += `<div class="acst ${o.on?"on":"off"}">${o.on?"เปิดอยู่":"ปิดอยู่"}</div>`;
+        h += `<div class="acbtns"><button class="${o.on?"on":""}" ${d.online?"":"disabled"} onclick="envSwitch('${esc(d.id)}',true,${o.outlet})">⏻ เปิด</button><button class="offb ${o.on?"":"act"}" ${d.online?"":"disabled"} onclick="envSwitch('${esc(d.id)}',false,${o.outlet})">ปิด</button></div>`;
+      });
+    }
+    h += `</div>`;
+    (sensor ? L : R).push(h);
+  });
+  if (!env.devices.length && env.connected) L.push(`<button class="envadd" onclick="openEnv()">＋ เลือกเซนเซอร์ / แอร์ ที่จะแสดง</button>`);
+  $("envL").innerHTML = L.join(""); $("envR").innerHTML = R.join("");
+  $("envBtn").classList.toggle("on", !!env.connected);
+}
+async function envSwitch(id, on, outlet){
+  const d = (S.env.devices||[]).find(x=>x.id===id); if (!d) return;
+  if (!confirm(`ยืนยันสั่ง${on?"เปิด":"ปิด"} "${d.label}" ?`)) return;
+  toast("กำลังส่งคำสั่ง…");
+  try{ const r = await api("POST","/api/env/control",{id, on, outlet}); toast(r.ok ? `สั่ง${on?"เปิด":"ปิด"}สำเร็จ ✅` : "ไม่สำเร็จ: "+r.detail); refresh(); }catch(e){}
+}
+async function loadEnv(){ ENV = await (await fetch("/api/env",{cache:"no-store"})).json(); return ENV; }
+async function openEnv(){
+  await loadEnv();
+  $("eEnabled").checked = ENV.enabled; $("eAppId").value = ""; $("eSecret").value = ""; $("eRegion").value = ENV.region || "as";
+  $("eAppId").placeholder = ENV.app_id ? `ตั้งค่าแล้ว (${ENV.app_id}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "App ID จาก dev.ewelink.cc";
+  $("eSecret").placeholder = ENV.secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "App Secret";
+  $("eRedirect").textContent = location.origin + "/api/ewelink/callback";
+  $("ePoll").value = ENV.poll_sec; $("ePass").value = "";
+  $("eStatus").innerHTML = ENV.connected ? `✅ เชื่อมบัญชีแล้ว: <b>${esc(ENV.account)}</b>` + (ENV.updated ? ` · อัปเดตล่าสุด ${fmtTime(ENV.updated)}` : " · กำลังดึงข้อมูล…") + (ENV.error ? ` · <span style="color:var(--red)">⚠ ${esc(ENV.error)}</span>` : "")
+    : "ยังไม่ได้เชื่อมบัญชี eWeLink";
+  $("eLogout").style.display = ENV.connected ? "" : "none";
+  const R = {sensor:"เซนเซอร์", switch:"สวิตช์แอร์", both:"ทั้งสองอย่าง"};
+  $("eDevs").innerHTML = ENV.devices.map(d=>{ const s = d.settings, hasT = d.temp != null || d.hum != null, hasS = !!(d.switch || d.outlets);
+    const def = s.show ? s.role : (hasT && hasS ? "both" : hasT ? "sensor" : "switch");
+    return `<tr data-id="${esc(d.id)}"><td><input type="checkbox" class="dShow" ${s.show?"checked":""}></td>
+      <td style="min-width:150px">${esc(d.name)}<div class="dim" style="font-size:11.5px">${esc(d.model||"")} ${d.online?"":"· ออฟไลน์"}</div></td>
+      <td class="rd">${d.temp!=null?d.temp+"°C ":""}${d.hum!=null?d.hum+"% ":""}${d.switch?(d.switch==="on"?"เปิด":"ปิด"):""}${d.outlets?d.outlets.map(o=>o.on?"●":"○").join(""):""}</td>
+      <td><select class="dRole">${Object.entries(R).map(([k,v])=>`<option value="${k}" ${def===k?"selected":""}>${v}</option>`).join("")}</select></td>
+      <td><input class="lb dLabel" value="${esc(s.label)}" placeholder="${esc(d.name)}"></td>
+      <td><input type="number" step="0.5" class="dTw" value="${s.temp_warn}"></td><td><input type="number" step="0.5" class="dTc" value="${s.temp_crit}"></td>
+      <td><input type="number" step="1" class="dHw" value="${s.hum_warn}"></td><td><input type="checkbox" class="dAl" ${s.alert?"checked":""}></td></tr>`; }).join("")
+    || `<tr><td colspan="9" class="dim" style="padding:12px">${ENV.connected ? "ยังไม่พบอุปกรณ์ (กด ⟳ ดึงข้อมูลตอนนี้)" : "เชื่อมบัญชีก่อน แล้วรายการอุปกรณ์จะขึ้นที่นี่"}</td></tr>`;
+  $("envModal").classList.add("show");
+}
+function envBody(){
+  const body = {enabled:$("eEnabled").checked, region:$("eRegion").value, poll_sec:+$("ePoll").value||60, devices:{}};
+  if ($("eAppId").value.trim()) body.app_id = $("eAppId").value.trim();
+  if ($("eSecret").value.trim()) body.app_secret = $("eSecret").value.trim();
+  document.querySelectorAll("#eDevs tr[data-id]").forEach(tr=>{ const q = c=>tr.querySelector(c);
+    body.devices[tr.dataset.id] = {show:q(".dShow").checked, role:q(".dRole").value, label:q(".dLabel").value.trim(),
+      temp_warn:q(".dTw").value, temp_crit:q(".dTc").value, hum_warn:q(".dHw").value, alert:q(".dAl").checked}; });
+  return body;
+}
+async function saveEnv(silent){
+  try{ ENV = await api("PUT","/api/env",envBody()); if(!silent){ toast("บันทึกแล้ว"); closeModals(); refresh(); } return true; }catch(e){ return false; }
+}
+async function envOauth(){
+  if (!(await saveEnv(true))) return;
+  try{ const r = await api("POST","/api/env/oauth",{redirect: location.origin + "/api/ewelink/callback"});
+    if (!r.ok) return toast(r.detail); location.href = r.url; }catch(e){}
+}
+async function envLogin(){
+  if (!$("eAcc").value.trim() || !$("ePass").value) return toast("ใส่อีเมล/เบอร์โทร และรหัสผ่าน");
+  if (!(await saveEnv(true))) return;
+  toast("กำลังเข้าสู่ระบบ…");
+  try{ const r = await api("POST","/api/env/login",{account:$("eAcc").value.trim(), password:$("ePass").value, country_code:$("eCC").value.trim()});
+    $("ePass").value = ""; toast(r.ok ? "เข้าสู่ระบบสำเร็จ ✅" : "ไม่สำเร็จ: " + r.detail);
+    if (r.ok) setTimeout(openEnv, 2500); }catch(e){}
+}
+async function envLogout(){ if (!confirm("ออกจากบัญชี eWeLink?")) return; try{ await api("PUT","/api/env",{logout:true}); openEnv(); refresh(); }catch(e){} }
+async function envRefresh(){ try{ await saveEnv(true); await api("POST","/api/env/refresh",{}); toast("กำลังดึงข้อมูล…"); setTimeout(openEnv, 3000); }catch(e){} }
+
+
+/* ---------- PIN ---------- */
+function openPin(){ ["pOld","pNew","pNew2"].forEach(i=>$(i).value=""); $("pinModal").classList.add("show"); }
+async function changePin(){
+  const n = $("pNew").value;
+  if (!/^\d{6}$/.test(n)) return toast("PIN ใหม่ต้องเป็นตัวเลข 6 หลัก");
+  if (n !== $("pNew2").value) return toast("PIN ใหม่ทั้งสองช่องไม่ตรงกัน");
+  try{ await api("POST","/api/auth/change",{old:$("pOld").value, pin:n}); toast("เปลี่ยน PIN แล้ว ✅"); closeModals(); }catch(e){}
+}
+async function logout(){ await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}); location.href = "/login"; }
+
+function closeModals(){ document.querySelectorAll(".backdrop").forEach(b=>b.classList.remove("show")); }
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeModals(); });
+document.querySelectorAll(".backdrop").forEach(b=>b.addEventListener("mousedown", e=>{ if(e.target===b) closeModals(); }));
+
+/* ---------- zoom ---------- */
+// ?zoom=1.2 in the URL (handy for a wall screen) overrides the size remembered in this browser
+let ZOOM = Math.min(2, Math.max(0.4, parseFloat(new URLSearchParams(location.search).get("zoom")) || parseFloat(localStorage.getItem("zoom2")) || 1));
+function setZoom(z){
+  ZOOM = Math.round(Math.min(2, Math.max(0.4, z)) * 100) / 100;
+  localStorage.setItem("zoom2", ZOOM);
+  if (!S) $("canvas").style.zoom = ZOOM;
+  $("zPct").textContent = Math.round(ZOOM*100) + "%";
+  if (S) render();
+  return;
+  if (S) render();
+}
+function zoomBy(d){ setZoom(ZOOM + d); }
+function fitZoom(){
+  // auto layout: re-arrange columns and scale everything to fill the screen
+  VIEW.autofit = true; saveView(); setZoom(1);
+}
+document.addEventListener("keydown", e=>{
+  if (document.querySelector(".backdrop.show") || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key==="+"||e.key==="=") zoomBy(0.1); else if (e.key==="-") zoomBy(-0.1);
+  else if (e.key==="0") setZoom(1); else if (e.key==="f"||e.key==="F") fitZoom();
+});
+$("canvasWrap").addEventListener("wheel", e=>{ if (e.ctrlKey){ e.preventDefault(); zoomBy(e.deltaY < 0 ? 0.1 : -0.1); } }, {passive:false});
+setZoom(ZOOM);
+
+function fmtTime(t){ return new Date(t*1000).toLocaleTimeString("th-TH",{hour12:false}); }
+function tick(){
+  const d = new Date();
+  $("clock").textContent = d.toLocaleTimeString("th-TH",{hour12:false});
+}
+setInterval(tick, 1000); tick();
+loadAlert(); refresh(); setInterval(()=>{ if(!document.querySelector(".backdrop.show")) refresh(); }, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{
+  "settings": {
+    "title": "Server Topology Monitor",
+    "interval_sec": 15,
+    "timeout_ms": 1500,
+    "slow_ms": 300,
+    "fail_threshold": 2,
+    "pin": ""
+  },
+  "root": {
+    "name": "Core Switch (Cisco)",
+    "ip": "Server Farm"
+  },
+  "groups": [
+    {
+      "id": "vm",
+      "name": "VMware / Hyper-V",
+      "kind": "vm",
+      "hosts": [],
+      "ip": ""
+    },
+    {
+      "id": "linux",
+      "name": "Linux Servers",
+      "kind": "linux",
+      "hosts": []
+    },
+    {
+      "id": "windows",
+      "name": "Windows Servers",
+      "kind": "windows",
+      "hosts": []
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รายงานเหตุการณ์ประจำเดือน</title>
+<style>
+:root{--bg:#0b1220;--panel:#121e34;--panel2:#17253f;--line:#24365a;--text:#e6edf7;--muted:#8a9bb8;--dim:#5d6f8f;
+  --green:#22c55e;--yellow:#f5b400;--red:#ef4444;--blue:#3b82f6}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI","Leelawadee UI","Noto Sans Thai","Tahoma",system-ui,sans-serif}
+body{background:radial-gradient(1200px 700px at 30% -10%,#16264a 0%,transparent 60%),var(--bg);min-height:100vh}
+header{height:72px;display:flex;align-items:center;gap:16px;padding:0 26px;border-bottom:1px solid var(--line);background:rgba(11,18,32,.8);position:sticky;top:0;z-index:5}
+.logo{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#22d3ee)}
+h1{font-size:20px;margin:0}
+h1 small{display:block;color:var(--muted);font-size:12.5px;font-weight:400;margin-top:2px}
+.sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:10px;padding:9px 16px;font-size:14px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-family:inherit}
+.btn:hover{border-color:#3b5b92;background:#1d2e4f}
+.btn.xl{background:#107c41;border-color:transparent;font-weight:600}
+.btn.pr{background:linear-gradient(135deg,#2563eb,#1d9bd8);border-color:transparent;font-weight:600}
+input[type=month],input.note{background:#0c1529;border:1px solid #2a416b;color:var(--text);border-radius:9px;padding:8px 12px;font-size:14px;font-family:inherit;color-scheme:dark}
+main{padding:22px 26px 40px;max-width:1880px;margin:0 auto}
+.ptitle{display:flex;align-items:baseline;gap:14px;margin-bottom:16px}
+.ptitle h2{margin:0;font-size:24px}
+.ptitle span{color:var(--muted);font-size:13.5px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kpi .l{font-size:13px;color:var(--muted)}
+.kpi .v{font-size:30px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi .s{font-size:12.5px;color:var(--dim);margin-top:4px}
+.kpi.bad{border-color:rgba(239,68,68,.55)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0}
+.card h3{margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:10px}
+.card h3 .h{color:var(--dim);font-weight:400;font-size:12.5px}
+#chart{position:relative}
+#chart svg{display:block}
+.tip{position:absolute;pointer-events:none;background:#0c1529;border:1px solid #2f4d82;border-radius:8px;padding:7px 10px;font-size:12.5px;display:none;white-space:nowrap;z-index:3}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;color:var(--muted);font-weight:600;font-size:12.5px;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;background:var(--panel)}
+td{padding:8px 10px;border-bottom:1px solid #1c2c4a;vertical-align:middle}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:hover td{background:#152443}
+.scroll{max-height:330px;overflow:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:20px;white-space:nowrap}
+.pill.red{background:rgba(239,68,68,.15);color:#fca5a5}.pill.green{background:rgba(34,197,94,.13);color:#86efac}
+.pill .d{width:8px;height:8px;border-radius:50%;background:currentColor}
+.bar{height:8px;border-radius:4px;background:#1d2d4d;overflow:hidden;min-width:90px}
+.bar i{display:block;height:100%;border-radius:4px}
+input.note{width:100%;padding:6px 9px;font-size:13px}
+.muted{color:var(--muted)} .dim{color:var(--dim)}
+.empty{color:var(--dim);padding:20px 4px;text-align:center}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1b2b4b;border:1px solid #2f4d82;padding:10px 18px;border-radius:10px;font-size:14px;display:none}
+.printonly{display:none}
+@media print{
+  @page{size:A4 landscape;margin:12mm}
+  html,body{background:#fff !important;color:#111}
+  header,.noprint{display:none !important}
+  .printonly{display:block}
+  main{padding:0;max-width:none}
+  .kpi,.card{background:#fff;border:1px solid #bbb;break-inside:avoid}
+  .kpi .l,.kpi .s,th,.muted,.dim,.ptitle span{color:#444}
+  th{background:#eee}
+  td{border-bottom:1px solid #ddd}
+  .scroll{max-height:none;overflow:visible}
+  input.note{border:none;background:none;color:#111;padding:0}
+  .pill.red{color:#b91c1c;background:#fee2e2}.pill.green{color:#15803d;background:#dcfce7}
+  #chart text{fill:#333}
+  .grid{grid-template-columns:1fr}
+  .tip{display:none !important}
+  .kpi .v{font-size:22px}
+  input.note::placeholder{color:transparent}
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="btn" href="/">← Topology</a>
+  <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div>
+  <h1>รายงานเหตุการณ์ประจำเดือน<small>บันทึกเวลาที่ล่ม เวลาที่กลับมาปกติ และ Uptime ของแต่ละเครื่อง/บริการ</small></h1>
+  <span class="sp"></span>
+  <label class="muted" style="font-size:13px">เดือน</label>
+  <input type="month" id="month">
+  <a class="btn xl" id="xlsx">⬇ Excel (.xlsx)</a>
+  <a class="btn" id="csv">⬇ CSV</a>
+  <button class="btn pr" onclick="window.print()">🖨 พิมพ์ / PDF</button>
+</header>
+<main>
+  <div class="printonly" style="margin-bottom:8px;font-size:12px;color:#444" id="printHead"></div>
+  <div class="ptitle"><h2 id="ttl">—</h2><span id="period"></span></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid">
+    <div class="card"><h3>เวลาล่มรวมรายวัน <span class="h">นาที / วัน · ชี้ที่แท่งเพื่อดูรายละเอียด</span></h3><div id="chart"><div class="tip" id="tip"></div></div></div>
+    <div class="card"><h3>สรุปต่อเครื่อง / บริการ <span class="h">เรียงจากล่มนานที่สุด</span></h3>
+      <div class="scroll"><table><thead><tr><th>เครื่อง</th><th>บริการ</th><th class="num">ครั้ง</th><th class="num">ล่มรวม</th><th class="num">ล่มนานสุด</th><th>Uptime</th></tr></thead><tbody id="summ"></tbody></table></div></div>
+  </div>
+  <div class="card">
+    <h3>รายการเหตุการณ์ทั้งหมด <span class="h">ช่อง "การแก้ไข / หมายเหตุ" พิมพ์แล้วกด Enter เพื่อบันทึก</span></h3>
+    <table><thead><tr><th>#</th><th>สถานะ</th><th>กลุ่ม</th><th>เครื่อง</th><th>IP</th><th>สิ่งที่ล่ม</th><th>เริ่มล่ม</th><th>กลับมาปกติ</th><th class="num">ระยะเวลาล่ม</th><th style="width:26%">การแก้ไข / หมายเหตุ</th></tr></thead>
+    <tbody id="incs"></tbody></table>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+// signed out (or the PIN was changed on another screen): go to the PIN page
+const _fetch = window.fetch.bind(window);
+window.fetch = async (...a) => { const r = await _fetch(...a); if (r.status === 401) { location.href = "/login"; throw new Error("login"); } return r; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let R = null;
+function toast(t){ const e=$("toast"); e.textContent=t; e.style.display="block"; clearTimeout(e._t); e._t=setTimeout(()=>e.style.display="none",2400); }
+function curMonth(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
+const q = new URLSearchParams(location.search);
+$("month").value = q.get("month") || curMonth();
+$("month").addEventListener("change", ()=>{ history.replaceState(null,"","?month="+$("month").value); load(); });
+
+async function load(){
+  const m = $("month").value;
+  $("xlsx").href = `/api/report.xlsx?month=${m}`; $("csv").href = `/api/report.csv?month=${m}`;
+  R = await (await fetch(`/api/report?month=${m}`, {cache:"no-store"})).json();
+  render();
+}
+function uptimeColor(a){ return a >= 99.9 ? "var(--green)" : a >= 99 ? "var(--yellow)" : "var(--red)"; }
+function render(){
+  const T = R.totals;
+  $("ttl").textContent = `สรุปประจำเดือน ${R.month_th}`;
+  $("period").textContent = `ช่วงที่ตรวจ ${R.period_txt} · ออกรายงาน ${R.generated}`;
+  $("printHead").textContent = `Server Topology Monitor · รายงานเหตุการณ์ประจำเดือน ${R.month_th}`;
+  document.title = `รายงานเซิร์ฟเวอร์ ${R.month_th}`;
+  $("kpis").innerHTML = [
+    ["จำนวนเหตุการณ์", T.incidents, `ล่มทั้งเครื่อง ${T.host_incidents} · บริการหยุด ${T.service_incidents}`, T.incidents>0],
+    ["เวลาล่มรวม", T.downtime_txt, "รวมทุกเครื่องและบริการ", T.downtime>0],
+    ["เวลาเฉลี่ยกว่าจะกลับมาปกติ", T.mttr_txt, "MTTR ของเหตุการณ์ที่แก้แล้ว", false],
+    ["Uptime เฉลี่ยของเครื่อง", T.availability.toFixed(2)+"%", `${R.summary.filter(x=>x.kind==="host").length} เครื่องที่ตรวจ`, T.availability<99],
+    ["ยังไม่กลับมาปกติ", T.ongoing, T.ongoing ? "มีเหตุการณ์ที่ยังเปิดอยู่" : "ทุกอย่างกลับมาปกติแล้ว", T.ongoing>0],
+  ].map(([l,v,s,bad])=>`<div class="kpi ${bad?"bad":""}"><div class="l">${l}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+
+  $("summ").innerHTML = R.summary.length ? R.summary.map(x=>`<tr>
+      <td><b>${esc(x.name)}</b> <span class="dim">${esc(x.ip)}</span></td>
+      <td>${x.service ? esc(x.service)+` <span class="dim">:${x.port}</span>` : '<span class="muted">ทั้งเครื่อง</span>'}</td>
+      <td class="num">${x.count}</td><td class="num">${x.count ? esc(x.down_txt) : "-"}</td><td class="num">${esc(x.longest_txt)}</td>
+      <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1"><i style="width:${x.availability}%;background:${uptimeColor(x.availability)}"></i></div>
+        <span class="num" style="min-width:62px;text-align:right">${x.availability.toFixed(2)}%</span></div></td></tr>`).join("")
+    : `<tr><td colspan="6" class="empty">ยังไม่มีเครื่องในระบบ</td></tr>`;
+
+  const rows = R.incidents;
+  $("incs").innerHTML = rows.length ? rows.map((r,i)=>`<tr>
+      <td class="dim">${rows.length-i}</td>
+      <td>${r.ongoing ? '<span class="pill red"><span class="d"></span>ยังล่มอยู่</span>' : '<span class="pill green"><span class="d"></span>กลับมาปกติ</span>'}</td>
+      <td>${esc(r.group)}</td><td><b>${esc(r.name)}</b></td><td class="dim">${esc(r.ip)}</td>
+      <td>${r.kind==="host" ? "ทั้งเครื่อง (ping/พอร์ตไม่ตอบ)" : esc(r.service)+` <span class="dim">:${r.port}</span>`}</td>
+      <td class="num" style="text-align:left">${esc(r.start_txt)}</td><td class="num" style="text-align:left">${r.end_txt ? esc(r.end_txt) : '<span class="dim">-</span>'}</td>
+      <td class="num"><b>${esc(r.duration_txt)}</b></td>
+      <td><input class="note" data-id="${r.id}" value="${esc(r.note)}" placeholder="เช่น รีสตาร์ทบริการ, เปลี่ยนสาย LAN"></td></tr>`).join("")
+    : `<tr><td colspan="10" class="empty">ไม่มีเหตุการณ์ในเดือนนี้ 🎉</td></tr>`;
+  document.querySelectorAll("input.note").forEach(inp=>{
+    inp.addEventListener("keydown", e=>{ if(e.key==="Enter") inp.blur(); });
+    inp.addEventListener("change", ()=>saveNote(inp.dataset.id, inp.value));
+  });
+  drawChart();
+}
+async function saveNote(id, note){
+  const r = await fetch(`/api/incidents/${id}`, {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({note})});
+  toast(r.ok ? "บันทึกหมายเหตุแล้ว" : "บันทึกไม่สำเร็จ");
+}
+
+/* daily downtime bars: one series, so no legend; hover for exact value */
+function drawChart(){
+  const box = $("chart"), W = 1000, H = 270, m = {l:46, r:8, t:12, b:26};
+  const data = R.daily_min, n = data.length, max = Math.max(10, ...data);
+  const step = niceStep(max/4), top = Math.ceil(max/step)*step;
+  const iw = W-m.l-m.r, ih = H-m.t-m.b, bw = iw/n, gap = Math.max(2, bw*.28);
+  const y = v => m.t + ih - v/top*ih;
+  let g = "";
+  for (let v=0; v<=top; v+=step){
+    g += `<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="#24365a" stroke-width="1" ${v?'stroke-dasharray="2 4"':''}/>`
+       + `<text x="${m.l-8}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="#8a9bb8">${v}</text>`;
+  }
+  data.forEach((v,i)=>{
+    const x = m.l + i*bw + gap/2, w = bw-gap;
+    if (v > 0){
+      const h = Math.max(2, ih - (y(v)-m.t)), yy = m.t+ih-h, r = Math.min(4, w/2, h);
+      g += `<path d="M${x},${m.t+ih} V${yy+r} Q${x},${yy} ${x+r},${yy} H${x+w-r} Q${x+w},${yy} ${x+w},${yy+r} V${m.t+ih} Z" fill="#ef4444"/>`;
+    }
+    if ((i+1)%2===1 || n<=16) g += `<text x="${x+w/2}" y="${H-8}" text-anchor="middle" font-size="11" fill="#8a9bb8">${i+1}</text>`;
+    g += `<rect class="hit" data-i="${i}" x="${m.l+i*bw}" y="${m.t}" width="${bw}" height="${ih}" fill="transparent"/>`;
+  });
+  box.querySelector("svg")?.remove();
+  box.insertAdjacentHTML("afterbegin", `<svg width="100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="เวลาล่มรวมรายวัน">${g}</svg>`);
+  const tip = $("tip");
+  box.querySelectorAll(".hit").forEach(el=>{
+    el.addEventListener("mouseenter", ()=>{
+      const i = +el.dataset.i, v = data[i];
+      el.setAttribute("fill","rgba(255,255,255,.05)");
+      tip.innerHTML = `<b>วันที่ ${i+1}</b> · ${v ? fmtMin(v) : "ไม่มีเหตุการณ์"}`;
+      tip.style.display = "block";
+      const k = box.clientWidth / W, x = (+el.getAttribute("x") + bw/2) * k;   // viewBox -> screen px
+      tip.style.left = Math.min(box.clientWidth - tip.offsetWidth - 4, Math.max(0, x - tip.offsetWidth/2)) + "px";
+      tip.style.top = Math.max(0, y(v)*k - 40) + "px";
+    });
+    el.addEventListener("mouseleave", ()=>{ el.setAttribute("fill","transparent"); tip.style.display="none"; });
+  });
+}
+function niceStep(x){ const p = Math.pow(10, Math.floor(Math.log10(x))); const f = x/p; return (f<=1?1:f<=2?2:f<=5?5:10)*p; }
+function fmtMin(v){ const h = Math.floor(v/60), mm = Math.round(v%60); return (h? h+" ชม. ":"") + mm + " นาที"; }
+load(); setInterval(()=>{ if(!document.activeElement.classList.contains("note")) load(); }, 30000);
+</script>
+<div class="credit" style="text-align:right;color:#8a9bb8;font-size:12px;margin:18px 24px 24px">Server Topology Monitor · พัฒนาโดย LOTTO7G</div>
+</body>
+</html>
