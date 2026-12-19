@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.11.0"          # see CHANGELOG.md
+APP_VERSION = "1.11.1"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -1069,9 +1069,9 @@ def ewl_oauth_url(redirect_url):
 
 
 def ewl_oauth_callback(code, region, state, redirect_url):
-    if state not in ewl_oauth_states:
-        return False, "state ไม่ตรง (ลองกดเชื่อมบัญชีใหม่อีกครั้ง)"
-    ewl_oauth_states.pop(state, None)
+    made = ewl_oauth_states.pop(state, None) if state else None
+    if not made or time.time() - made > 900:
+        return False, "ลิงก์หมดอายุหรือไม่ตรง (กลับไปกดเชื่อมบัญชี eWeLink ใหม่อีกครั้ง)"
     a = ewl_cfg()
     if region:
         a["region"] = region
@@ -2919,6 +2919,23 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(item[0])
             return
+        # eWeLink sends the browser back here from its own site: the login cookie (SameSite=Strict) is not sent on
+        # that jump, so this page does not need it. It is protected instead by the one-time random "state" that
+        # only an admin could create (expires after 15 minutes).
+        if not LOCKED and path == "/api/ewelink/callback":
+            q = parse_qs(u.query)
+            redirect = f"http://{self.headers.get('Host', 'localhost')}/api/ewelink/callback"
+            ok, msg = ewl_oauth_callback((q.get("code") or [""])[0], (q.get("region") or [""])[0],
+                                         (q.get("state") or [""])[0], redirect)
+            html = (f"<!DOCTYPE html><meta charset='utf-8'><body style='font-family:sans-serif;background:#0b1220;color:#e6edf7;"
+                    f"display:grid;place-items:center;height:90vh'><div style='text-align:center'><h2>{'✅' if ok else '❌'} {xesc(msg)}</h2>"
+                    f"<p><a style='color:#93c5fd' href='/'>กลับหน้า Topology</a></p></div>").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
         if LOCKED:
             if path == "/api/auth/status":
                 return self.send_json({"locked": True, "can_unlock": key_has_pin_wrap(), "pin_set": True,
@@ -2944,7 +2961,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if self.role() != "admin" and (path in ("/api/alert", "/api/env", "/api/ewelink/callback")
+        if self.role() != "admin" and (path in ("/api/alert", "/api/env")
                                        or re.fullmatch(r"/api/cam/[0-9a-f]{8}/events", path)):
             return self.send_json({"error": "เฉพาะผู้ดูแล (admin) เท่านั้น"}, 403)
         month = (parse_qs(u.query).get("month") or [""])[0]
@@ -2970,20 +2987,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/env":
             with lock:
                 return self.send_json(ewl_public())
-        if path == "/api/ewelink/callback":
-            q = parse_qs(u.query)
-            redirect = f"http://{self.headers.get('Host', 'localhost')}/api/ewelink/callback"
-            ok, msg = ewl_oauth_callback((q.get("code") or [""])[0], (q.get("region") or [""])[0],
-                                         (q.get("state") or [""])[0], redirect)
-            html = (f"<!DOCTYPE html><meta charset='utf-8'><body style='font-family:sans-serif;background:#0b1220;color:#e6edf7;"
-                    f"display:grid;place-items:center;height:90vh'><div style='text-align:center'><h2>{'✅' if ok else '❌'} {xesc(msg)}</h2>"
-                    f"<p><a style='color:#93c5fd' href='/'>กลับหน้า Topology</a></p></div>").encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(html)))
-            self.end_headers()
-            self.wfile.write(html)
-            return
         if path == "/api/alert":
             with lock:
                 return self.send_json(alert_public())
