@@ -351,6 +351,10 @@ body:not(.viewer) .viewerOnly{display:none!important}
     <div><label>กลุ่ม</label><select id="hGroup"></select></div>
     <div><label>หมายเหตุ</label><input id="hNote" placeholder="เช่น ฐานข้อมูล HOSxP"></div>
   </div>
+  <div class="sec" style="display:flex;gap:22px;flex-wrap:wrap;align-items:center"><label style="margin:0">🔕 ไม่ต้องแจ้งเตือนจุดนี้</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="hMuteA"> ไม่ส่ง MOPH Alert (หมอพร้อมรายบุคคล)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="hMuteN"> ไม่ส่ง MOPH Notify (กลุ่ม LINE)</label>
+    <span class="hint" style="margin:0">ยังแสดงสถานะบนหน้าจอ และลงรายงานตามปกติ</span></div>
   <div class="sec" id="camSec" style="display:none"><label>📷 ตั้งค่ากล้อง (ใช้ดูภาพบนหน้า "กล้อง" เท่านั้น ไม่มีการบันทึกวิดีโอ)</label>
     <div class="fg" style="grid-template-columns:1.3fr .6fr 1fr 1fr">
       <div><label>ยี่ห้อ / วิธีดึงภาพ</label><select id="cBrand" onchange="camBrandUi()">
@@ -403,6 +407,10 @@ body:not(.viewer) .viewerOnly{display:none!important}
     <div><label>IP ของ VM Host (ไม่บังคับ)</label><input id="gIp" placeholder="เช่น 192.168.10.5"></div>
   </div>
   <div class="hint">ถ้าใส่ IP ระบบจะ ping เครื่อง Host นี้ด้วย ถ้าล่ม หัวกลุ่มจะขอบแดง และเส้นไปเครื่องใต้กลุ่มทั้งหมดจะเป็นสีแดง</div>
+  <div class="sec" style="display:flex;gap:22px;flex-wrap:wrap;align-items:center"><label style="margin:0">🔕 ไม่ต้องแจ้งเตือน VM Host นี้ (เฉพาะ IP ของกลุ่ม เครื่องในกลุ่มตั้งแยกทีละเครื่อง)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="gMuteA"> ไม่ส่ง MOPH Alert (หมอพร้อมรายบุคคล)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="gMuteN"> ไม่ส่ง MOPH Notify (กลุ่ม LINE)</label>
+    <span class="hint" style="margin:0">ยังแสดงสถานะบนหน้าจอ และลงรายงานตามปกติ</span></div>
   <div class="mfoot">
     <button class="btn danger" id="gDel" onclick="deleteGroup()">ลบกลุ่ม</button>
     <span class="sp"></span>
@@ -714,7 +722,7 @@ function hostCard(h){
   return `<div class="host ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')">
     <div class="hacts"><button class="ibtn" title="แก้ไข" onclick="event.stopPropagation();openHost('${h.id}')">✎</button></div>
     <div class="htop"><div class="hi">${ICONS[h.os]||ICONS.other}</div>
-      <div class="hbody"><div class="hn">${esc(h.name)}</div>
+      <div class="hbody"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify) ? ` <span title="ไม่ส่งแจ้งเตือน: ${[h.mute_alert?"MOPH Alert":"",h.mute_notify?"MOPH Notify":""].filter(Boolean).join(", ")}">🔕</span>` : ""}</div>
         <div class="hip">${esc(h.ip)}${state==="green" ? ` <span class="msi">· ${ms}</span>` : ""} ${h.note?`<span class="badge">${esc(h.note)}</span>`:""}</div></div>
       ${state==="green" ? `<span class="okdot" title="ONLINE"></span>` : `<div class="hstate"><div class="lbl ${state}">● ${STATE_TXT[state]}</div><div class="ms">${ms}</div></div>`}
     </div>${svcs}</div>`;
@@ -730,7 +738,7 @@ function hostCompact(h){
   return `<div class="host cmp ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')"
       title="${esc(h.name)} · ${esc(h.ip)} · ${STATE_TXT[state]} · ${ms}${h.note?" · "+esc(h.note):""}">
     <div class="hi">${ICONS[h.os]||ICONS.other}</div>
-    <div class="cb"><div class="hn">${esc(h.name)}</div></div>
+    <div class="cb"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify) ? " 🔕" : ""}</div></div>
     <div class="sdots">${dots || `<span class="dot ${state}"></span>`}</div></div>`;
 }
 /* ---------- auto layout: pick columns per group so the tree uses the whole screen, then scale it up/down to fit ---------- */
@@ -849,6 +857,7 @@ function openHost(hid, gid){ if (VIEWER()) return viewOnly();
   g = g || S.groups.find(x=>x.id===gid) || S.groups[0];
   if (!g){ toast("กรุณาเพิ่มกลุ่มก่อน"); return openGroup(); }
   $("hmTitle").textContent = h ? `แก้ไข ${h.name}` : `เพิ่มเครื่องใน "${g.name}"`;
+  $("hMuteA").checked = !!(h && h.mute_alert); $("hMuteN").checked = !!(h && h.mute_notify);
   $("hName").value = h ? h.name : ""; $("hIp").value = h ? h.ip : ""; $("hNote").value = h ? (h.note||"") : "";
   selOs = h ? h.os : ({linux:"linux",windows:"windows",docker:"docker"}[g.kind] || "linux");
   $("hGroup").innerHTML = S.groups.map(x=>`<option value="${x.id}" ${x.id===g.id?"selected":""}>${esc(x.name)}</option>`).join("");
@@ -944,6 +953,7 @@ function addPreset(i){
 }
 async function saveHost(){
   const body = {name:$("hName").value.trim(), ip:$("hIp").value.trim(), note:$("hNote").value.trim(), os:selOs,
+    mute_alert:$("hMuteA").checked, mute_notify:$("hMuteN").checked,
     services: svcDraft.filter(s=>s.port).map(s=>({...s, port:+s.port})), group:$("hGroup").value};
   if (selOs === "camera") body.cam = camBody();
   if (!body.name || !body.ip) return toast("กรุณาใส่ชื่อเครื่องและ IP");
@@ -962,7 +972,7 @@ function openGroup(gid){ if (VIEWER()) return viewOnly();
   editGroupId = gid || null;
   const g = gid ? S.groups.find(x=>x.id===gid) : null;
   $("gmTitle").textContent = g ? "แก้ไขกลุ่ม" : "เพิ่มกลุ่ม";
-  $("gName").value = g ? g.name : ""; $("gIp").value = g ? (g.ip||"") : ""; selKind = g ? g.kind : "vm";
+  $("gName").value = g ? g.name : ""; $("gIp").value = g ? (g.ip||"") : ""; $("gMuteA").checked = !!(g && g.mute_alert); $("gMuteN").checked = !!(g && g.mute_notify); selKind = g ? g.kind : "vm";
   $("gDel").style.display = g ? "" : "none";
   renderKinds(); $("groupModal").classList.add("show"); setTimeout(()=>$("gName").focus(), 50);
 }
@@ -971,7 +981,7 @@ function renderKinds(){
   $("gKinds").innerHTML = KIND_OPTS.map(([k,l])=>`<div class="oscard ${k===selKind?"sel":""}" onclick="selKind='${k}';renderKinds()">${ICONS[k]}${l}</div>`).join("");
 }
 async function saveGroup(){
-  const body = {name:$("gName").value.trim(), ip:$("gIp").value.trim(), kind:selKind};
+  const body = {name:$("gName").value.trim(), ip:$("gIp").value.trim(), kind:selKind, mute_alert:$("gMuteA").checked, mute_notify:$("gMuteN").checked};
   if (!body.name) return toast("กรุณาใส่ชื่อกลุ่ม");
   try{
     if (editGroupId) await api("PUT", `/api/groups/${editGroupId}`, body); else await api("POST", "/api/groups", body);

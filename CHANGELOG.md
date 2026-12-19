@@ -4,6 +4,10 @@
 
 > ทุกเวอร์ชัน: **ห้ามทับ** `config.json`, `incidents.json`, `alert_state.json`, `data.key` และโฟลเดอร์ `backup`, `snapshots`, `certs`, `tools` (ไฟล์เหล่านี้ไม่อยู่ใน ZIP อยู่แล้ว)
 
+## v1.11.0 (19 ธ.ค. 2569)
+- ติ๊ก **🔕 ไม่ต้องแจ้งเตือนจุดนี้** ได้ทีละเครื่อง และที่ VM Host (IP ของกลุ่ม) แยกได้ว่า "ไม่ส่ง MOPH Alert" และ/หรือ "ไม่ส่ง MOPH Notify" · จุดที่ติ๊กยังแสดงสถานะและลงรายงานตามปกติ และมีไอคอน 🔕 บนการ์ด · เครื่องเดิมทั้งหมดยังแจ้งเตือนเหมือนเดิม
+- ไฟล์ที่เปลี่ยน: `server.py`, `static/index.html`, `README.md`, `CHANGELOG.md`
+
 ## v1.10.0 (15 ธ.ค. 2569)
 - รองรับกล้อง **Hikvision** เต็มรูปแบบ: รับเหตุการณ์ตรวจจับคนผ่าน ISAPI alertStream ของกล้อง (Intrusion / Line Crossing / Region Entrance / Motion ที่มี Target = Human) ถ้าไม่ได้จะใช้ ONVIF แทนให้อัตโนมัติ · ภาพนิ่งผ่าน ISAPI
 - ไฟล์ที่เปลี่ยน: `server.py`, `static/index.html`, `README.md`, `CHANGELOG.md`

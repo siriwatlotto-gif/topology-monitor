@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.10.0"          # see CHANGELOG.md
+APP_VERSION = "1.11.0"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -781,12 +781,14 @@ def evaluate_alerts(snap):
     targets = []
     for g in snap["groups"]:
         if g.get("ip"):
-            targets.append({"id": "grp:" + g["id"], "name": g["name"], "ip": g["ip"], "services": g.get("services", [])})
+            targets.append({"id": "grp:" + g["id"], "name": g["name"], "ip": g["ip"], "services": g.get("services", []),
+                            "mute_alert": g.get("mute_alert", False), "mute_notify": g.get("mute_notify", False)})
         targets += [dict(h, id=h["id"]) for h in g["hosts"]]
     for did, es in list(ewl_states.items()):
         if es.get("alert", True):
             targets.append({"id": "env:" + did, "name": es["label"], "ip": "", "services": [], "env": True})
     lines, worst_seen, changed = [], set(), False
+    owner = []        # target of each line, to leave out the ones ticked "ไม่แจ้ง" per channel
     with lock:
         ids = {t["id"] for t in targets}
         for k in list(alert_state):
@@ -802,6 +804,7 @@ def evaluate_alerts(snap):
                 a_st["pend"], a_st["n"] = None, 0
                 if cur != "green" and repeat and now - a_st["last"] >= repeat:
                     lines.append(describe(t, st) + f" · ยังไม่กลับมา ({fmt_dur(now - (a_st['since'] or now))})")
+                    owner.append(t)
                     worst_seen.add(cur)
                     a_st["last"] = now
                 continue
@@ -817,6 +820,7 @@ def evaluate_alerts(snap):
             if cur == "green":
                 if a["on_recovery"] and a_st["last"]:
                     lines.append(describe(t, st, recovered=True, down_for=now - (a_st["since"] or now)))
+                    owner.append(t)
                     worst_seen.add("green")
                 a_st["since"], a_st["last"] = None, 0
             else:
@@ -824,23 +828,35 @@ def evaluate_alerts(snap):
                     a_st["since"] = now
                 if (cur == "red" and a["on_red"]) or (cur == "yellow" and a["on_yellow"]):
                     lines.append(describe(t, st))
+                    owner.append(t)
                     worst_seen.add(cur)
                     a_st["last"] = now
     if changed:
         save_alert_state()
     if not lines or not (a["enabled"] or a["notify_enabled"]):
         return
-    head = "🔴 แจ้งเตือน Server ล่ม" if "red" in worst_seen else "🟡 แจ้งเตือน Server มีปัญหา" if "yellow" in worst_seen else "✅ Server กลับมาปกติ"
-    title = f"{head} ({len(lines)} รายการ)"
-    lines = lines + [f"เวลา {fmt_ts(now)}", (snap["settings"].get("title") or "Server Topology Monitor")]
+    foot = [f"เวลา {fmt_ts(now)}", (snap["settings"].get("title") or "Server Topology Monitor")]
+
+    def pack(flag):
+        sel = [(ln, t) for ln, t in zip(lines, owner) if not t.get(flag)]
+        if not sel:
+            return None, None
+        txt = [ln for ln, _ in sel]
+        worst = {"red" if ln.startswith(STATE_ICON["red"]) else "yellow" if ln.startswith(STATE_ICON["yellow"]) else "green" for ln in txt}
+        head = "🔴 แจ้งเตือน Server ล่ม" if "red" in worst else "🟡 แจ้งเตือน Server มีปัญหา" if "yellow" in worst else "✅ Server กลับมาปกติ"
+        return f"{head} ({len(txt)} รายการ)", txt + foot
 
     def run():
         if a["enabled"]:
-            ok, detail = moph_send(title, lines, a)
-            log_alert(ok, "[Alert] " + title + " · " + "; ".join(lines[:3]), detail)
+            title, ls = pack("mute_alert")
+            if ls:
+                ok, detail = moph_send(title, ls, a)
+                log_alert(ok, "[Alert] " + title + " · " + "; ".join(ls[:3]), detail)
         if a["notify_enabled"]:
-            ok, detail = notify_send(title, lines, a)
-            log_alert(ok, "[Notify] " + title + " · " + "; ".join(lines[:3]), detail)
+            title, ls = pack("mute_notify")
+            if ls:
+                ok, detail = notify_send(title, ls, a)
+                log_alert(ok, "[Notify] " + title + " · " + "; ".join(ls[:3]), detail)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -3198,7 +3214,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == ["groups"] and method == "POST":
             g = {"id": new_id(), "name": str(d.get("name") or "New group")[:60],
                  "kind": str(d.get("kind") or "vm")[:20],
-                 "ip": str(d.get("ip") or "").strip()[:100], "hosts": []}
+                 "ip": str(d.get("ip") or "").strip()[:100], "hosts": [],
+                 "mute_alert": bool(d.get("mute_alert")), "mute_notify": bool(d.get("mute_notify"))}
             config["groups"].append(g)
             return g
         if len(p) == 2 and p[0] == "groups":
@@ -3211,6 +3228,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "ip" in d:
                     g["ip"] = str(d.get("ip") or "").strip()[:100]
                     status.pop("grp:" + g["id"], None)
+                for k in ("mute_alert", "mute_notify"):
+                    if k in d:
+                        g[k] = bool(d[k])
                 return g
             if method == "DELETE":
                 config["groups"].remove(g)
@@ -3224,7 +3244,8 @@ class Handler(BaseHTTPRequestHandler):
                  "ip": str(d.get("ip") or "").strip()[:100],
                  "os": str(d.get("os") or "linux")[:20],
                  "note": str(d.get("note") or "")[:120],
-                 "services": clean_services(d.get("services"))}
+                 "services": clean_services(d.get("services")),
+                 "mute_alert": bool(d.get("mute_alert")), "mute_notify": bool(d.get("mute_notify"))}
             if h["os"] == "camera":
                 cam_update(h, d.get("cam") or {})
             g["hosts"].append(h)
@@ -3242,6 +3263,9 @@ class Handler(BaseHTTPRequestHandler):
                         h[k] = str(d[k] or "").strip()[:n]
                 if "services" in d:
                     h["services"] = clean_services(d["services"])
+                for k in ("mute_alert", "mute_notify"):
+                    if k in d:
+                        h[k] = bool(d[k])
                 if h.get("os") == "camera" and "cam" in d:
                     cam_update(h, d["cam"])
                 if d.get("group") and d["group"] != g["id"]:
