@@ -354,6 +354,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
   <div class="sec" style="display:flex;gap:22px;flex-wrap:wrap;align-items:center"><label style="margin:0">🔕 ไม่ต้องแจ้งเตือนจุดนี้</label>
     <label class="chk" style="margin:0"><input type="checkbox" id="hMuteA"> ไม่ส่ง MOPH Alert (หมอพร้อมรายบุคคล)</label>
     <label class="chk" style="margin:0"><input type="checkbox" id="hMuteN"> ไม่ส่ง MOPH Notify (กลุ่ม LINE)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="hMuteR"> ไม่แจ้งตอน "กลับมาปกติ / ออนไลน์" (แจ้งเฉพาะตอนล่ม)</label>
     <span class="hint" style="margin:0">ยังแสดงสถานะบนหน้าจอ และลงรายงานตามปกติ</span></div>
   <div class="sec" id="camSec" style="display:none"><label>📷 ตั้งค่ากล้อง (ใช้ดูภาพบนหน้า "กล้อง" เท่านั้น ไม่มีการบันทึกวิดีโอ)</label>
     <div class="fg" style="grid-template-columns:1.3fr .6fr 1fr 1fr">
@@ -410,6 +411,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
   <div class="sec" style="display:flex;gap:22px;flex-wrap:wrap;align-items:center"><label style="margin:0">🔕 ไม่ต้องแจ้งเตือน VM Host นี้ (เฉพาะ IP ของกลุ่ม เครื่องในกลุ่มตั้งแยกทีละเครื่อง)</label>
     <label class="chk" style="margin:0"><input type="checkbox" id="gMuteA"> ไม่ส่ง MOPH Alert (หมอพร้อมรายบุคคล)</label>
     <label class="chk" style="margin:0"><input type="checkbox" id="gMuteN"> ไม่ส่ง MOPH Notify (กลุ่ม LINE)</label>
+    <label class="chk" style="margin:0"><input type="checkbox" id="gMuteR"> ไม่แจ้งตอน "กลับมาปกติ / ออนไลน์" (แจ้งเฉพาะตอนล่ม)</label>
     <span class="hint" style="margin:0">ยังแสดงสถานะบนหน้าจอ และลงรายงานตามปกติ</span></div>
   <div class="mfoot">
     <button class="btn danger" id="gDel" onclick="deleteGroup()">ลบกลุ่ม</button>
@@ -454,13 +456,24 @@ body:not(.viewer) .viewerOnly{display:none!important}
     </div>
   </div>
   <div class="sec"><label>ขั้นที่ 3 · เลือกอุปกรณ์ที่จะแสดงบนหน้า Topology</label>
-    <div style="max-height:300px;overflow:auto"><table class="devtbl"><thead><tr><th>แสดง</th><th>อุปกรณ์</th><th>ค่าปัจจุบัน</th><th>ใช้เป็น</th><th>ชื่อที่แสดง</th><th>เตือน °C</th><th>วิกฤต °C</th><th>ความชื้นเกิน %</th><th>แจ้ง MOPH</th></tr></thead><tbody id="eDevs"></tbody></table></div>
+    <div style="max-height:300px;overflow:auto"><table class="devtbl"><thead><tr><th>แสดง</th><th>อุปกรณ์</th><th>ค่าปัจจุบัน</th><th>ใช้เป็น</th><th>ชื่อที่แสดง</th><th>เตือน °C</th><th>วิกฤต °C</th><th>ความชื้นเกิน %</th><th>แจ้ง MOPH</th><th title="ไม่ส่งแจ้งเตือนตอนอุปกรณ์ตัวนี้ออฟไลน์ และตอนกลับมาออนไลน์">ไม่แจ้ง ออฟไลน์/ออนไลน์</th></tr></thead><tbody id="eDevs"></tbody></table></div>
     <div class="hint">อุณหภูมิถึง "เตือน" = สีเหลือง · ถึง "วิกฤต" = สีแดง (บันทึกเหตุการณ์ในรายงาน) · ถ้าติ๊กแจ้ง MOPH จะส่งตามเงื่อนไขในหน้า 🔔 แจ้งเตือน</div>
-    <div class="fg" style="grid-template-columns:220px 1fr;margin-top:8px"><div><label>ดึงข้อมูลทุก (วินาที, ขั้นต่ำ 20)</label><input id="ePoll" type="number" min="20" max="3600"></div></div>
+    <div class="fg" style="grid-template-columns:220px 1fr;margin-top:8px"><div><label>ดึงข้อมูลทุก (วินาที, ขั้นต่ำ 20)</label><input id="ePoll" type="number" min="20" max="3600"></div>
+      <label class="chk" style="align-self:end"><input type="checkbox" id="eOffA"> แจ้งเตือนเมื่ออุปกรณ์ IoT ออฟไลน์ / กลับมาออนไลน์ (ไม่ติ๊ก = ไม่แจ้งทุกตัว แต่อุณหภูมิเกินยังแจ้งตามปกติ)</label></div>
   </div>
   <div class="mfoot"><button class="btn" id="eLogout" onclick="envLogout()">ออกจากบัญชี eWeLink</button><button class="btn" onclick="envRefresh()">⟳ ดึงข้อมูลตอนนี้</button><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="saveEnv()">บันทึก</button></div>
 </div></div>
 
+
+<!-- PIN again before switching a device -->
+<div class="backdrop" id="ctlModal"><div class="modal" style="width:420px">
+  <h2 id="ctlTitle">ยืนยันสั่งงาน</h2>
+  <div class="hint" style="margin-top:-4px">ทุกครั้งที่สั่งเปิด / ปิดอุปกรณ์ ต้องใส่ PIN ผู้ดูแลอีกครั้ง</div>
+  <div class="fg" style="grid-template-columns:1fr"><div><label>PIN ผู้ดูแล (6 หลัก)</label>
+    <input id="ctlPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" onkeydown="if(event.key==='Enter')ctlGo()" style="font-size:22px;letter-spacing:8px;text-align:center"></div></div>
+  <div class="hint" id="ctlMsg" style="min-height:18px;color:#fbbf24"></div>
+  <div class="mfoot"><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="ctlGo()">ยืนยัน</button></div>
+</div></div>
 
 <!-- PIN -->
 <div class="backdrop" id="pinModal"><div class="modal" style="width:460px">
@@ -722,7 +735,7 @@ function hostCard(h){
   return `<div class="host ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')">
     <div class="hacts"><button class="ibtn" title="แก้ไข" onclick="event.stopPropagation();openHost('${h.id}')">✎</button></div>
     <div class="htop"><div class="hi">${ICONS[h.os]||ICONS.other}</div>
-      <div class="hbody"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify) ? ` <span title="ไม่ส่งแจ้งเตือน: ${[h.mute_alert?"MOPH Alert":"",h.mute_notify?"MOPH Notify":""].filter(Boolean).join(", ")}">🔕</span>` : ""}</div>
+      <div class="hbody"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify||h.mute_recovery) ? ` <span title="ไม่ส่งแจ้งเตือน: ${[h.mute_alert?"MOPH Alert":"",h.mute_notify?"MOPH Notify":"",h.mute_recovery?"ตอนกลับมาปกติ":""].filter(Boolean).join(", ")}">🔕</span>` : ""}</div>
         <div class="hip">${esc(h.ip)}${state==="green" ? ` <span class="msi">· ${ms}</span>` : ""} ${h.note?`<span class="badge">${esc(h.note)}</span>`:""}</div></div>
       ${state==="green" ? `<span class="okdot" title="ONLINE"></span>` : `<div class="hstate"><div class="lbl ${state}">● ${STATE_TXT[state]}</div><div class="ms">${ms}</div></div>`}
     </div>${svcs}</div>`;
@@ -738,7 +751,7 @@ function hostCompact(h){
   return `<div class="host cmp ${state}" data-h="${h.id}" data-state="${state}" onclick="openHost('${h.id}')"
       title="${esc(h.name)} · ${esc(h.ip)} · ${STATE_TXT[state]} · ${ms}${h.note?" · "+esc(h.note):""}">
     <div class="hi">${ICONS[h.os]||ICONS.other}</div>
-    <div class="cb"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify) ? " 🔕" : ""}</div></div>
+    <div class="cb"><div class="hn">${esc(h.name)}${(h.mute_alert||h.mute_notify||h.mute_recovery) ? " 🔕" : ""}</div></div>
     <div class="sdots">${dots || `<span class="dot ${state}"></span>`}</div></div>`;
 }
 /* ---------- auto layout: pick columns per group so the tree uses the whole screen, then scale it up/down to fit ---------- */
@@ -857,7 +870,7 @@ function openHost(hid, gid){ if (VIEWER()) return viewOnly();
   g = g || S.groups.find(x=>x.id===gid) || S.groups[0];
   if (!g){ toast("กรุณาเพิ่มกลุ่มก่อน"); return openGroup(); }
   $("hmTitle").textContent = h ? `แก้ไข ${h.name}` : `เพิ่มเครื่องใน "${g.name}"`;
-  $("hMuteA").checked = !!(h && h.mute_alert); $("hMuteN").checked = !!(h && h.mute_notify);
+  $("hMuteA").checked = !!(h && h.mute_alert); $("hMuteN").checked = !!(h && h.mute_notify); $("hMuteR").checked = !!(h && h.mute_recovery);
   $("hName").value = h ? h.name : ""; $("hIp").value = h ? h.ip : ""; $("hNote").value = h ? (h.note||"") : "";
   selOs = h ? h.os : ({linux:"linux",windows:"windows",docker:"docker"}[g.kind] || "linux");
   $("hGroup").innerHTML = S.groups.map(x=>`<option value="${x.id}" ${x.id===g.id?"selected":""}>${esc(x.name)}</option>`).join("");
@@ -953,7 +966,7 @@ function addPreset(i){
 }
 async function saveHost(){
   const body = {name:$("hName").value.trim(), ip:$("hIp").value.trim(), note:$("hNote").value.trim(), os:selOs,
-    mute_alert:$("hMuteA").checked, mute_notify:$("hMuteN").checked,
+    mute_alert:$("hMuteA").checked, mute_notify:$("hMuteN").checked, mute_recovery:$("hMuteR").checked,
     services: svcDraft.filter(s=>s.port).map(s=>({...s, port:+s.port})), group:$("hGroup").value};
   if (selOs === "camera") body.cam = camBody();
   if (!body.name || !body.ip) return toast("กรุณาใส่ชื่อเครื่องและ IP");
@@ -972,7 +985,7 @@ function openGroup(gid){ if (VIEWER()) return viewOnly();
   editGroupId = gid || null;
   const g = gid ? S.groups.find(x=>x.id===gid) : null;
   $("gmTitle").textContent = g ? "แก้ไขกลุ่ม" : "เพิ่มกลุ่ม";
-  $("gName").value = g ? g.name : ""; $("gIp").value = g ? (g.ip||"") : ""; $("gMuteA").checked = !!(g && g.mute_alert); $("gMuteN").checked = !!(g && g.mute_notify); selKind = g ? g.kind : "vm";
+  $("gName").value = g ? g.name : ""; $("gIp").value = g ? (g.ip||"") : ""; $("gMuteA").checked = !!(g && g.mute_alert); $("gMuteN").checked = !!(g && g.mute_notify); $("gMuteR").checked = !!(g && g.mute_recovery); selKind = g ? g.kind : "vm";
   $("gDel").style.display = g ? "" : "none";
   renderKinds(); $("groupModal").classList.add("show"); setTimeout(()=>$("gName").focus(), 50);
 }
@@ -981,7 +994,7 @@ function renderKinds(){
   $("gKinds").innerHTML = KIND_OPTS.map(([k,l])=>`<div class="oscard ${k===selKind?"sel":""}" onclick="selKind='${k}';renderKinds()">${ICONS[k]}${l}</div>`).join("");
 }
 async function saveGroup(){
-  const body = {name:$("gName").value.trim(), ip:$("gIp").value.trim(), kind:selKind, mute_alert:$("gMuteA").checked, mute_notify:$("gMuteN").checked};
+  const body = {name:$("gName").value.trim(), ip:$("gIp").value.trim(), kind:selKind, mute_alert:$("gMuteA").checked, mute_notify:$("gMuteN").checked, mute_recovery:$("gMuteR").checked};
   if (!body.name) return toast("กรุณาใส่ชื่อกลุ่ม");
   try{
     if (editGroupId) await api("PUT", `/api/groups/${editGroupId}`, body); else await api("POST", "/api/groups", body);
@@ -1103,11 +1116,26 @@ function renderEnv(){
   $("envL").innerHTML = L.join(""); $("envR").innerHTML = R.join("");
   $("envBtn").classList.toggle("on", !!env.connected);
 }
+let ctlReq = null;
 async function envSwitch(id, on, outlet){ if (VIEWER()) return viewOnly();
   const d = (S.env.devices||[]).find(x=>x.id===id); if (!d) return;
-  if (!confirm(`ยืนยันสั่ง${on?"เปิด":"ปิด"} "${d.label}" ?`)) return;
-  toast("กำลังส่งคำสั่ง…");
-  try{ const r = await api("POST","/api/env/control",{id, on, outlet}); toast(r.ok ? `สั่ง${on?"เปิด":"ปิด"}สำเร็จ ✅` : "ไม่สำเร็จ: "+r.detail); refresh(); }catch(e){}
+  ctlReq = {id, on, outlet};
+  $("ctlTitle").textContent = `ยืนยันสั่ง${on?"เปิด":"ปิด"} "${d.label}"`;
+  $("ctlPin").value = ""; $("ctlMsg").textContent = "";
+  $("ctlModal").classList.add("show"); setTimeout(()=>$("ctlPin").focus(), 50);
+}
+async function ctlGo(){
+  const pin = $("ctlPin").value;
+  if (!/^\d{6}$/.test(pin)) { $("ctlMsg").textContent = "ใส่ PIN ผู้ดูแล 6 หลัก"; return; }
+  const q = ctlReq; if (!q) return;
+  $("ctlMsg").textContent = "กำลังส่งคำสั่ง…";
+  try{
+    const r = await api("POST","/api/env/control",{...q, pin});
+    $("ctlPin").value = "";
+    if (r.pin === false){ $("ctlMsg").textContent = "❌ " + r.detail; return; }
+    closeModals(); ctlReq = null;
+    toast(r.ok ? `สั่ง${q.on?"เปิด":"ปิด"}สำเร็จ ✅` : "ไม่สำเร็จ: "+r.detail); refresh();
+  }catch(e){ $("ctlMsg").textContent = ""; }
 }
 async function loadEnv(){ ENV = await (await fetch("/api/env",{cache:"no-store"})).json(); return ENV; }
 async function openEnv(){ if (VIEWER()) return viewOnly();
@@ -1116,7 +1144,7 @@ async function openEnv(){ if (VIEWER()) return viewOnly();
   $("eAppId").placeholder = ENV.app_id ? `ตั้งค่าแล้ว (${ENV.app_id}) · เว้นว่างไว้ถ้าไม่เปลี่ยน` : "App ID จาก dev.ewelink.cc";
   $("eSecret").placeholder = ENV.secret_set ? "ตั้งค่าแล้ว (ซ่อนไว้) · เว้นว่างไว้ถ้าไม่เปลี่ยน" : "App Secret";
   $("eRedirect").textContent = location.origin + "/api/ewelink/callback";
-  $("ePoll").value = ENV.poll_sec; $("ePass").value = "";
+  $("ePoll").value = ENV.poll_sec; $("eOffA").checked = ENV.offline_alert !== false; $("ePass").value = "";
   $("eStatus").innerHTML = ENV.connected ? `✅ เชื่อมบัญชีแล้ว: <b>${esc(ENV.account)}</b>` + (ENV.updated ? ` · อัปเดตล่าสุด ${fmtTime(ENV.updated)}` : " · กำลังดึงข้อมูล…") + (ENV.error ? ` · <span style="color:var(--red)">⚠ ${esc(ENV.error)}</span>` : "")
     : "ยังไม่ได้เชื่อมบัญชี eWeLink";
   $("eLogout").style.display = ENV.connected ? "" : "none";
@@ -1129,17 +1157,17 @@ async function openEnv(){ if (VIEWER()) return viewOnly();
       <td><select class="dRole">${Object.entries(R).map(([k,v])=>`<option value="${k}" ${def===k?"selected":""}>${v}</option>`).join("")}</select></td>
       <td><input class="lb dLabel" value="${esc(s.label)}" placeholder="${esc(d.name)}"></td>
       <td><input type="number" step="0.5" class="dTw" value="${s.temp_warn}"></td><td><input type="number" step="0.5" class="dTc" value="${s.temp_crit}"></td>
-      <td><input type="number" step="1" class="dHw" value="${s.hum_warn}"></td><td><input type="checkbox" class="dAl" ${s.alert?"checked":""}></td></tr>`; }).join("")
-    || `<tr><td colspan="9" class="dim" style="padding:12px">${ENV.connected ? "ยังไม่พบอุปกรณ์ (กด ⟳ ดึงข้อมูลตอนนี้)" : "เชื่อมบัญชีก่อน แล้วรายการอุปกรณ์จะขึ้นที่นี่"}</td></tr>`;
+      <td><input type="number" step="1" class="dHw" value="${s.hum_warn}"></td><td><input type="checkbox" class="dAl" ${s.alert?"checked":""}></td><td><input type="checkbox" class="dNo" ${s.no_offline?"checked":""}></td></tr>`; }).join("")
+    || `<tr><td colspan="10" class="dim" style="padding:12px">${ENV.connected ? "ยังไม่พบอุปกรณ์ (กด ⟳ ดึงข้อมูลตอนนี้)" : "เชื่อมบัญชีก่อน แล้วรายการอุปกรณ์จะขึ้นที่นี่"}</td></tr>`;
   $("envModal").classList.add("show");
 }
 function envBody(){
-  const body = {enabled:$("eEnabled").checked, region:$("eRegion").value, poll_sec:+$("ePoll").value||60, devices:{}};
+  const body = {enabled:$("eEnabled").checked, region:$("eRegion").value, poll_sec:+$("ePoll").value||60, offline_alert:$("eOffA").checked, devices:{}};
   if ($("eAppId").value.trim()) body.app_id = $("eAppId").value.trim();
   if ($("eSecret").value.trim()) body.app_secret = $("eSecret").value.trim();
   document.querySelectorAll("#eDevs tr[data-id]").forEach(tr=>{ const q = c=>tr.querySelector(c);
     body.devices[tr.dataset.id] = {show:q(".dShow").checked, role:q(".dRole").value, label:q(".dLabel").value.trim(),
-      temp_warn:q(".dTw").value, temp_crit:q(".dTc").value, hum_warn:q(".dHw").value, alert:q(".dAl").checked}; });
+      temp_warn:q(".dTw").value, temp_crit:q(".dTc").value, hum_warn:q(".dHw").value, alert:q(".dAl").checked, no_offline:q(".dNo").checked}; });
   return body;
 }
 async function saveEnv(silent){

@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.11.1"          # see CHANGELOG.md
+APP_VERSION = "1.12.0"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
@@ -782,11 +782,13 @@ def evaluate_alerts(snap):
     for g in snap["groups"]:
         if g.get("ip"):
             targets.append({"id": "grp:" + g["id"], "name": g["name"], "ip": g["ip"], "services": g.get("services", []),
-                            "mute_alert": g.get("mute_alert", False), "mute_notify": g.get("mute_notify", False)})
+                            "mute_alert": g.get("mute_alert", False), "mute_notify": g.get("mute_notify", False),
+                            "mute_recovery": g.get("mute_recovery", False)})
         targets += [dict(h, id=h["id"]) for h in g["hosts"]]
     for did, es in list(ewl_states.items()):
         if es.get("alert", True):
-            targets.append({"id": "env:" + did, "name": es["label"], "ip": "", "services": [], "env": True})
+            targets.append({"id": "env:" + did, "name": es["label"], "ip": "", "services": [], "env": True,
+                            "mute_recovery": es.get("no_recover", False)})
     lines, worst_seen, changed = [], set(), False
     owner = []        # target of each line, to leave out the ones ticked "ไม่แจ้ง" per channel
     with lock:
@@ -818,7 +820,7 @@ def evaluate_alerts(snap):
             a_st["sent"], a_st["pend"], a_st["n"] = cur, None, 0
             changed = True
             if cur == "green":
-                if a["on_recovery"] and a_st["last"]:
+                if a["on_recovery"] and a_st["last"] and not t.get("mute_recovery"):
                     lines.append(describe(t, st, recovered=True, down_for=now - (a_st["since"] or now)))
                     owner.append(t)
                     worst_seen.add("green")
@@ -980,7 +982,7 @@ from urllib.parse import urlencode, quote
 EWL_DEFAULTS = {"enabled": False, "app_id": "", "app_secret": "", "region": "as", "api_base": "",
                 "at": "", "rt": "", "at_time": 0, "account": "", "poll_sec": 60, "devices": {}}
 EWL_DEV_DEFAULTS = {"show": False, "role": "sensor", "label": "", "temp_warn": 27.0, "temp_crit": 30.0,
-                    "hum_warn": 70.0, "hum_low": 0.0, "alert": True}
+                    "hum_warn": 70.0, "hum_low": 0.0, "alert": True, "no_recover": False, "no_offline": False}
 ewl_cache = {"devices": [], "updated": 0, "error": "", "busy": False}
 ewl_states = {}        # deviceid -> {"state","desc","since"}  (fed into alerts + incidents)
 ewl_oauth_states = {}  # state -> created time
@@ -1173,7 +1175,12 @@ def ewl_evaluate():
         seen.add(dv["id"])
         label = s["label"] or dv["name"]
         st, why = "green", []
-        if not dv["online"]:
+        if not dv["online"] and (s.get("no_offline") or not a.get("offline_alert", True)):
+            # offline / back online is not reported for this device: keep the last state, so nothing is sent
+            pv = ewl_states.get(dv["id"]) or {}
+            prev_st = pv.get("state", "green") if "ออฟไลน์" not in pv.get("desc", "") else "green"
+            st, why = prev_st, ["อุปกรณ์ออฟไลน์ (ตั้งไว้ไม่แจ้งเตือน)"]
+        elif not dv["online"]:
             st, why = "yellow", ["อุปกรณ์ออฟไลน์"]
         else:
             t, h = dv["temp"], dv["hum"]
@@ -1186,7 +1193,7 @@ def ewl_evaluate():
             if h is not None and s["hum_low"] and h <= s["hum_low"]:
                 st = "red" if st == "red" else "yellow"; why.append(f"ความชื้น {h}% (ต่ำกว่า {s['hum_low']:g}%)")
         prev = ewl_states.get(dv["id"], {})
-        ewl_states[dv["id"]] = {"state": st, "label": label, "alert": s["alert"],
+        ewl_states[dv["id"]] = {"state": st, "label": label, "alert": s["alert"], "no_recover": s.get("no_recover", False),
                                 "desc": ", ".join(why) or f"อุณหภูมิ {dv['temp']}°C ความชื้น {dv['hum']}%",
                                 "since": prev.get("since") if prev.get("state") == st else now}
         sync_incident("e:" + dv["id"], st == "red", ewl_states[dv["id"]]["since"],
@@ -1249,7 +1256,7 @@ def ewl_public():
         devs.append(dict(dv, settings=s, state=(ewl_states.get(dv["id"]) or {}).get("state")))
     return {"enabled": a["enabled"], "app_id": mask_key(a["app_id"]), "secret_set": bool(a["app_secret"]),
             "region": a["region"], "connected": bool(a["at"]), "account": a["account"],
-            "poll_sec": a["poll_sec"], "updated": ewl_cache["updated"], "error": ewl_cache["error"], "devices": devs}
+            "poll_sec": a["poll_sec"], "offline_alert": a.get("offline_alert", True), "updated": ewl_cache["updated"], "error": ewl_cache["error"], "devices": devs}
 
 
 def ewl_cards():
@@ -1280,6 +1287,8 @@ def ewl_update(d):
         a["app_secret"] = str(d["app_secret"]).strip()[:200]
     if d.get("region") in ("as", "eu", "us", "cn"):
         a["region"] = d["region"]
+    if "offline_alert" in d:
+        a["offline_alert"] = bool(d["offline_alert"])
     if "poll_sec" in d:
         try:
             a["poll_sec"] = max(20, min(3600, int(d["poll_sec"])))
@@ -1289,7 +1298,7 @@ def ewl_update(d):
     for did, s in (d.get("devices") or {}).items():
         cur = dict(EWL_DEV_DEFAULTS)
         cur.update(devs.get(did, {}))
-        for k in ("show", "alert"):
+        for k in ("show", "alert", "no_recover", "no_offline"):
             if k in s:
                 cur[k] = bool(s[k])
         if s.get("role") in ("sensor", "switch", "both"):
@@ -3169,7 +3178,23 @@ class Handler(BaseHTTPRequestHandler):
             url = ewl_oauth_url(str(d.get("redirect") or ""))
             return {"ok": bool(url), "url": url, "detail": "" if url else "ยังไม่ได้ใส่ App ID / App Secret"}
         if p == ["env", "control"] and method == "POST":
-            ok, msg = ewl_control(str(d.get("id") or ""), bool(d.get("on")), d.get("outlet"))
+            # switching a real device (AC): ask for the admin PIN again every single time
+            ip = self.client_address[0]
+            if too_many_fails(ip):
+                return {"ok": False, "detail": "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}
+            if not check_pin(str(d.get("pin") or "")):
+                fail_log.setdefault(ip, []).append(time.time())
+                left = 5 - len(fail_log[ip])
+                if left <= 0:
+                    login_alert(f"⚠️ ใส่ PIN ผิด 5 ครั้ง ตอนสั่งเปิด/ปิดอุปกรณ์ IoT จาก IP {ip} (ล็อก 5 นาที)")
+                return {"ok": False, "pin": False,
+                        "detail": f"PIN ไม่ถูกต้อง (เหลือ {left} ครั้ง)" if left > 0 else "ใส่ PIN ผิดหลายครั้ง กรุณารอ 5 นาที"}
+            fail_log.pop(ip, None)
+            did = str(d.get("id") or "")
+            ok, msg = ewl_control(did, bool(d.get("on")), d.get("outlet"))
+            name = next((x.get("label") or x.get("name") or did for x in ewl_cache.get("devices", []) if x.get("id") == did), did)
+            add_event("green" if ok else "yellow",
+                      f"🔌 สั่ง{'เปิด' if d.get('on') else 'ปิด'} {name} จาก {ip}: {'สำเร็จ' if ok else msg}")
             return {"ok": ok, "detail": msg}
         if p == ["env", "refresh"] and method == "POST":
             ewl_wake.set()
@@ -3231,7 +3256,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "ip" in d:
                     g["ip"] = str(d.get("ip") or "").strip()[:100]
                     status.pop("grp:" + g["id"], None)
-                for k in ("mute_alert", "mute_notify"):
+                for k in ("mute_alert", "mute_notify", "mute_recovery"):
                     if k in d:
                         g[k] = bool(d[k])
                 return g
@@ -3248,7 +3273,8 @@ class Handler(BaseHTTPRequestHandler):
                  "os": str(d.get("os") or "linux")[:20],
                  "note": str(d.get("note") or "")[:120],
                  "services": clean_services(d.get("services")),
-                 "mute_alert": bool(d.get("mute_alert")), "mute_notify": bool(d.get("mute_notify"))}
+                 "mute_alert": bool(d.get("mute_alert")), "mute_notify": bool(d.get("mute_notify")),
+                 "mute_recovery": bool(d.get("mute_recovery"))}
             if h["os"] == "camera":
                 cam_update(h, d.get("cam") or {})
             g["hosts"].append(h)
@@ -3266,7 +3292,7 @@ class Handler(BaseHTTPRequestHandler):
                         h[k] = str(d[k] or "").strip()[:n]
                 if "services" in d:
                     h["services"] = clean_services(d["services"])
-                for k in ("mute_alert", "mute_notify"):
+                for k in ("mute_alert", "mute_notify", "mute_recovery"):
                     if k in d:
                         h[k] = bool(d[k])
                 if h.get("os") == "camera" and "cam" in d:
