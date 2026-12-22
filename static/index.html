@@ -273,6 +273,20 @@ body.viewer #alertBtn, body.viewer #envBtn, body.viewer header .btn.primary, bod
 body.viewer .addgroup, body.viewer .acbtns, body.viewer .envadd, body.viewer .hacts, body.viewer .adminOnly{display:none!important}
 body:not(.viewer) .viewerOnly{display:none!important}
 .rolebadge{white-space:nowrap;padding:6px 10px;border-radius:10px;font-size:13px;background:#1e293b;border:1px solid #334155;color:#cbd5e1}
+
+/* ---------- sound alarm ---------- */
+#almBar{position:fixed;top:84px;left:50%;transform:translateX(-50%);z-index:60;display:none;align-items:center;gap:16px;
+  background:#7f1d1d;border:2px solid #ef4444;border-radius:14px;padding:12px 18px;box-shadow:0 10px 40px rgba(239,68,68,.45);
+  max-width:1100px;color:#fff;animation:almPulse 1s ease-in-out infinite}
+#almBar.show{display:flex}
+#almBar .ai{font-size:30px}
+#almBar .at{font-size:17px;font-weight:700}
+#almBar .al{font-size:13px;opacity:.9;margin-top:2px;max-height:60px;overflow:hidden}
+#almBar .au{position:absolute;left:0;right:0;top:calc(100% + 6px);font-size:14px;color:#fde68a;background:#1f2937;border:1px solid #f59e0b;border-radius:10px;padding:6px 12px;text-align:center;display:none}
+#almBar .au.show{display:block}
+#almBar button{font-size:18px;font-weight:700;padding:10px 22px;border-radius:12px;border:0;background:#fff;color:#7f1d1d;cursor:pointer;white-space:nowrap}
+@keyframes almPulse{0%,100%{box-shadow:0 10px 40px rgba(239,68,68,.25)}50%{box-shadow:0 10px 50px rgba(239,68,68,.8)}}
+#almBtn.off{opacity:.55}
 </style>
 </head>
 <body>
@@ -296,6 +310,7 @@ body:not(.viewer) .viewerOnly{display:none!important}
   <a class="btn" href="/report" style="text-decoration:none">📊 รายงาน</a>
   <button class="btn primary" onclick="openGroup()">＋ เพิ่มกลุ่ม</button>
   <span class="rolebadge viewerOnly" title="บัญชีผู้ชม: ดูได้อย่างเดียว">👁 ดูอย่างเดียว</span>
+  <button class="btn" id="almBtn" title="เสียงเตือนเมื่อมีเครื่องล่ม (ตั้งแยกแต่ละจอ)" onclick="openAlarm()">🔊</button>
   <button class="btn" title="เปลี่ยน PIN / ออกจากระบบ" onclick="openPin()">🔒</button>
   <div class="clock"><div class="t" id="clock">--:--:--</div><div class="d" id="lastcheck">กำลังเชื่อมต่อ…</div></div>
 </header>
@@ -465,6 +480,25 @@ body:not(.viewer) .viewerOnly{display:none!important}
 </div></div>
 
 
+<!-- sound alarm banner -->
+<div id="almBar"><div class="ai">🚨</div><div style="flex:1;min-width:0">
+  <div class="at" id="almTitle">มีเครื่องล่ม</div><div class="al" id="almList"></div>
+  <div class="au" id="almUnlock">🔇 เบราว์เซอร์ยังไม่ให้เล่นเสียง: คลิกที่ใดก็ได้บนหน้าจอ 1 ครั้งเพื่อเปิดเสียง</div></div>
+  <button onclick="alarmAck()">✅ รับทราบ</button></div>
+
+<!-- sound alarm settings -->
+<div class="backdrop" id="almModal"><div class="modal" style="width:520px">
+  <h2>🔊 เสียงเตือนเมื่อมีเครื่องล่ม</h2>
+  <div class="hint" style="margin-top:-4px">ตั้งแยกแต่ละจอ (เก็บในเบราว์เซอร์นี้) เสียงดัง "ติ๊ดๆ … พัก … ติ๊ดๆ" วนไปจนกว่าจะกด ✅ รับทราบ ถ้ามีจุดใหม่ล่มเพิ่ม หรือจุดเดิมกลับมาแล้วล่มอีก จะดังใหม่</div>
+  <label class="chk" style="margin:10px 0"><input type="checkbox" id="almOn"> เปิดเสียงเตือนบนจอนี้</label>
+  <label class="chk" style="margin:10px 0"><input type="checkbox" id="almSvc"> ดังเมื่อบริการหยุดด้วย (จุดแดงใต้เครื่อง เช่น PgSQL / MySQL)</label>
+  <label class="chk" style="margin:10px 0"><input type="checkbox" id="almEnv"> ดังเมื่ออุณหภูมิห้อง Server ถึงเกณฑ์วิกฤต</label>
+  <div class="fg" style="grid-template-columns:1fr 1fr"><div><label>ความดัง</label><input type="range" id="almVol" min="5" max="100"></div>
+    <div><label>ความถี่เสียง</label><select id="almTone"><option value="1000">ติ๊ด ปกติ (1000 Hz)</option><option value="1800">แหลม (1800 Hz)</option><option value="700">ทุ้ม (700 Hz)</option></select></div></div>
+  <div class="hint">จอแขวนผนังที่เปิดเว็บเองตอนเปิดเครื่อง: เบราว์เซอร์จะไม่ยอมให้มีเสียงจนกว่าจะมีคนคลิกหน้าเว็บ 1 ครั้ง (จะมีป้ายบอก) หรือเปิด Chrome ด้วย <code>--autoplay-policy=no-user-gesture-required</code></div>
+  <div class="mfoot"><button class="btn" onclick="alarmTest()">▶ ทดสอบเสียง</button><span class="sp"></span><button class="btn" onclick="closeModals()">ยกเลิก</button><button class="btn primary" onclick="saveAlarm()">บันทึก</button></div>
+</div></div>
+
 <!-- PIN again before switching a device -->
 <div class="backdrop" id="ctlModal"><div class="modal" style="width:420px">
   <h2 id="ctlTitle">ยืนยันสั่งงาน</h2>
@@ -613,7 +647,7 @@ async function refresh(){
   try{
     const r = await fetch("/api/state", {cache:"no-store"});
     S = await r.json(); if (S.version) $("ver").textContent = "v" + S.version;
-    render();
+    render(); alarmCheck();
   }catch(e){ $("lastcheck").textContent = "⚠ เชื่อมต่อเซิร์ฟเวอร์ไม่ได้"; }
 }
 
@@ -1086,6 +1120,74 @@ async function testAlert(channel){
   await loadAlert(); renderAlertLog(); openAlert();
 }
 
+
+/* ---------- sound alarm (per screen) ---------- */
+const ALARM = Object.assign({on:true, svc:true, env:true, vol:70, tone:1000}, JSON.parse(localStorage.getItem("alarm")||"{}"));
+let ALM_ACK = new Set(JSON.parse(localStorage.getItem("alarmAck")||"[]")), ALM_FRESH = [], ALM_CTX = null, ALM_T = null;
+function almCtx(){
+  if (!ALM_CTX){ try{ ALM_CTX = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; } }
+  if (ALM_CTX.state === "suspended") ALM_CTX.resume().catch(()=>{});
+  return ALM_CTX;
+}
+["pointerdown","keydown","touchstart"].forEach(ev=>document.addEventListener(ev, ()=>{ const c = almCtx(); if (c && !c._w){ c._w = 1; c.addEventListener("statechange", almUi); } }, {capture:true}));
+function almBeep(at, ctx){
+  const o = ctx.createOscillator(), g = ctx.createGain(), v = Math.max(0.02, ALARM.vol/100) * 0.5;
+  o.type = "square"; o.frequency.value = +ALARM.tone || 1000;
+  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, at+0.01);
+  g.gain.setValueAtTime(v, at+0.13); g.gain.exponentialRampToValueAtTime(0.0001, at+0.15);
+  o.connect(g).connect(ctx.destination); o.start(at); o.stop(at+0.17);
+}
+function almCycle(){                       // ติ๊ดๆ … พัก
+  const ctx = almCtx(); if (!ctx || ctx.state !== "running") { almUi(); return; }
+  const t = ctx.currentTime + 0.02; almBeep(t, ctx); almBeep(t+0.25, ctx);
+}
+function alarmTest(){ const keep = {...ALARM}; ALARM.vol = +$("almVol").value; ALARM.tone = +$("almTone").value; almCtx(); setTimeout(()=>{ almCycle(); Object.assign(ALARM, keep); }, 60); }
+function almDown(){
+  const L = [];
+  if (!S || !S.groups) return L;
+  S.groups.forEach(g=>{
+    const gst = g.ip && S.status["grp:"+g.id];
+    if (gst && gst.state === "red") L.push({key:"g:"+g.id, label:`${g.name} (${g.ip}) ล่ม`});
+    g.hosts.forEach(h=>{
+      const st = S.status[h.id]; if (!st) return;
+      if (st.state === "red") { L.push({key:"h:"+h.id, label:`${h.name}${h.ip?" ("+h.ip+")":""} ล่มทั้งเครื่อง`}); return; }
+      if (ALARM.svc) h.services.forEach(s=>{ const r = st.services[s.id]; if (r && r.state === "red") L.push({key:"s:"+h.id+":"+s.id, label:`${h.name} · ${s.name}:${s.port} หยุด`}); });
+    });
+  });
+  if (ALARM.env && S.env) (S.env.devices||[]).forEach(d=>{ if (d.online && d.role !== "switch" && d.state === "red") L.push({key:"e:"+d.id, label:`🌡️ ${d.label} ${d.temp==null?"":d.temp.toFixed(1)+"°C"} วิกฤต`}); });
+  return L;
+}
+function alarmCheck(){
+  const L = almDown(), keys = new Set(L.map(x=>x.key));
+  let ch = false; [...ALM_ACK].forEach(k=>{ if (!keys.has(k)) { ALM_ACK.delete(k); ch = true; } });   // recovered -> next down sounds again
+  if (ch) localStorage.setItem("alarmAck", JSON.stringify([...ALM_ACK]));
+  ALM_FRESH = ALARM.on ? L.filter(x=>!ALM_ACK.has(x.key)) : [];
+  if (ALM_FRESH.length && !ALM_T){ almCycle(); ALM_T = setInterval(almCycle, 1600); }
+  if (!ALM_FRESH.length && ALM_T){ clearInterval(ALM_T); ALM_T = null; }
+  almUi();
+}
+function almUi(){
+  const on = ALM_FRESH.length > 0;
+  $("almBar").classList.toggle("show", on);
+  $("almBtn").classList.toggle("off", !ALARM.on); $("almBtn").textContent = ALARM.on ? "🔊" : "🔇";
+  if (!on) return;
+  $("almTitle").textContent = `มีจุดล่ม / หยุดทำงาน ${ALM_FRESH.length} จุด`;
+  $("almList").textContent = ALM_FRESH.map(x=>x.label).join(" · ");
+  $("almUnlock").classList.toggle("show", !ALM_CTX || ALM_CTX.state !== "running");
+}
+function alarmAck(){
+  ALM_FRESH.forEach(x=>ALM_ACK.add(x.key)); localStorage.setItem("alarmAck", JSON.stringify([...ALM_ACK]));
+  alarmCheck(); toast("รับทราบแล้ว ✅ เสียงจะดังอีกเมื่อมีจุดล่มใหม่");
+}
+function openAlarm(){
+  $("almOn").checked = ALARM.on; $("almSvc").checked = ALARM.svc; $("almEnv").checked = ALARM.env;
+  $("almVol").value = ALARM.vol; $("almTone").value = String(ALARM.tone);
+  $("almModal").classList.add("show");
+}
+function saveAlarm(){
+  Object.assign(ALARM, {on:$("almOn").checked, svc:$("almSvc").checked, env:$("almEnv").checked, vol:+$("almVol").value, tone:+$("almTone").value});
+  localStorage.setItem("alarm", JSON.stringify(ALARM)); closeModals(); alarmCheck(); toast("บันทึกการตั้งค่าเสียงแล้ว");
+}
 
 /* ---------- server room (eWeLink / Sonoff) ---------- */
 let ENV = null;

@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.12.0"          # see CHANGELOG.md
+APP_VERSION = "1.13.0"          # see CHANGELOG.md
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 IS_WINDOWS = platform.system().lower() == "windows"
 
